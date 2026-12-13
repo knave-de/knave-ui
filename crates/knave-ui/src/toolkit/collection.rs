@@ -5,6 +5,7 @@ pub const MAX_COLLECTION_ITEMS: usize = 100_000;
 const MAX_COLLECTION_TEXT: usize = 1024 * 1024;
 pub(super) const COLLECTION_ROW_HEIGHT: f32 = 36.0;
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollectionItem {
     pub id: u64,
@@ -28,7 +29,32 @@ impl CollectionItem {
             icon: None,
         }
     }
+    pub fn cells<I, S>(mut self, cells: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.cells = cells.into_iter().map(Into::into).collect();
+        self
+    }
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn parent(mut self, parent: u64) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
+    pub fn icon(mut self, icon: crate::UiImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
 }
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CollectionKind {
     List,
@@ -210,6 +236,11 @@ impl Scene {
         modifiers: KeyModifiers,
     ) -> Option<Option<Action>> {
         let owner = self.nodes[i].element.id;
+        let inner_height = self
+            .effective_layout(i)
+            .insets()
+            .apply(self.nodes[i].bounds)
+            .height;
         let Widget::Collection(collection) = &mut self.nodes[i].element.widget else {
             return None;
         };
@@ -306,18 +337,24 @@ impl Scene {
             )));
         }
         let columns = collection.columns();
+        let page_rows = ((inner_height - collection.header_height()).max(0.0)
+            / COLLECTION_ROW_HEIGHT)
+            .floor()
+            .max(1.0) as isize;
         let step = match key {
             Key::Home => -(current as isize),
             Key::End => enabled.len() as isize - 1 - current as isize,
             Key::Up => -(columns as isize),
             Key::Down => columns as isize,
+            Key::PageUp => -(page_rows * columns as isize),
+            Key::PageDown => page_rows * columns as isize,
             Key::Left if columns > 1 => -1,
             Key::Right if columns > 1 => 1,
             Key::Enter | Key::Space => 0,
             _ => return None,
         };
         let next = if matches!(collection.kind, CollectionKind::IconGrid { .. })
-            && matches!(key, Key::Up | Key::Down)
+            && matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown)
         {
             let position = visible.iter().position(|(j, _)| *j == selected).unwrap();
             let target = (position as isize + step).clamp(0, visible.len() as isize - 1) as usize;
@@ -439,6 +476,7 @@ impl Scene {
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessibleItem {
     pub id: u64,

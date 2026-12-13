@@ -1,4 +1,25 @@
-//! wgpu-backed rendering boundary for Knave UI scenes.
+//! wgpu-backed 2D rendering boundary for [`knave_ui::DisplayList`] scenes.
+//!
+//! Coordinates SDF rounded-rectangle shape rendering, RGBA/SVG image caching,
+//! isolated group-opacity compositing, and Cosmic Text / Glyphon text layout
+//! and rendering in a single ordered pass.
+//!
+//! ```no_run
+//! use knave_renderer::{WgpuPainter, WgpuRenderer, select_adapter};
+//! use knave_ui::{Color, DisplayListBuilder, Rect};
+//!
+//! # fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! let renderer = WgpuRenderer::new();
+//! let adapter = pollster::block_on(select_adapter(renderer.instance(), None))?;
+//! let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
+//! let mut painter = WgpuPainter::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb)?;
+//! let mut list = DisplayListBuilder::new(1, Color::BACKGROUND);
+//! list.fill_rect(Rect::new(10.0, 10.0, 80.0, 32.0), Color::ACCENT);
+//! let _display_list = list.finish()?;
+//! # let _ = &mut painter;
+//! # Ok(())
+//! # }
+//! ```
 
 use std::{error::Error, fmt};
 

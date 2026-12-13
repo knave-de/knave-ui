@@ -108,10 +108,7 @@ fn part_opacity_is_applied_once_to_color_fills_and_collection_icons() {
         },
     );
     let image = knave_ui::UiImage::from_rgba(1, 1, vec![255, 255, 255, 255]).unwrap();
-    let item = CollectionItem {
-        icon: Some(image),
-        ..CollectionItem::new(3, "With icon")
-    };
+    let item = CollectionItem::new(3, "With icon").icon(image);
     let mut disabled_item = CollectionItem::new(4, "Disabled item");
     disabled_item.enabled = false;
     let collection = Collection::new(CollectionKind::List, vec![item, disabled_item]).unwrap();
@@ -489,14 +486,8 @@ fn collection_rows_and_table_cells_use_part_styles() {
             headers: vec!["Name".into(), "Value".into()],
         },
         vec![
-            CollectionItem {
-                cells: vec!["one".into()],
-                ..CollectionItem::new(1, "first")
-            },
-            CollectionItem {
-                cells: vec!["two".into()],
-                ..CollectionItem::new(2, "second")
-            },
+            CollectionItem::new(1, "first").cells(["one"]),
+            CollectionItem::new(2, "second").cells(["two"]),
         ],
     )
     .unwrap();
@@ -573,7 +564,7 @@ fn input_caret_selection_and_scrollbar_are_themable() {
     s.event(Input::FocusGained);
     s.set_focus(Some(ElementId(1))).unwrap();
     s.event(Input::Key {
-        key: Key::A,
+        key: Key::Character('a'),
         pressed: true,
         repeat: false,
         modifiers: KeyModifiers {
@@ -1029,13 +1020,7 @@ fn universal_user_background_overrides_bundled_widget_and_hover_defaults() {
         Some(Color::rgba(0x12, 0x34, 0x56, 255))
     );
     let hover = s
-        .computed_style_for(
-            ElementId(1),
-            InteractionState {
-                hovered: true,
-                ..Default::default()
-            },
-        )
+        .computed_style_for(ElementId(1), InteractionState::default().hovered(true))
         .unwrap();
     assert_eq!(
         hover.style.background.unwrap().fill,
@@ -1137,4 +1122,80 @@ fn floating_parts_and_tooltips_accept_box_shadows() {
             .is_err(),
         "box-shadow is limited to surfaces and thumbs"
     );
+}
+
+#[test]
+fn text_placeholder_part_and_accessibility_description() {
+    let mut s = scene(vec![Element::new(
+        1,
+        Widget::TextInput(
+            TextEdit::new("")
+                .unwrap()
+                .with_placeholder("Search notes…")
+                .unwrap(),
+        ),
+    )]);
+    let disabled = s.theme_color("--text-disabled").unwrap();
+    let commands = s
+        .display_list([500.0, 600.0], &mut Metrics)
+        .commands
+        .clone();
+    assert!(commands.iter().any(|cmd| matches!(
+        cmd,
+        DisplayCommand::Text { text, style, .. }
+            if text == "Search notes…" && style.color == disabled
+    )));
+    let nodes = s.accessibility();
+    assert_eq!(nodes[1].description.as_deref(), Some("Search notes…"));
+
+    s.set_stylesheet("text-placeholder { color: #123456; }")
+        .unwrap();
+    let commands = s
+        .display_list([500.0, 600.0], &mut Metrics)
+        .commands
+        .clone();
+    assert!(commands.iter().any(|cmd| matches!(
+        cmd,
+        DisplayCommand::Text { text, style, .. }
+            if text == "Search notes…" && style.color == Color::rgba(0x12, 0x34, 0x56, 255)
+    )));
+
+    // Typing hides the placeholder.
+    s.set_focus(Some(ElementId(1))).unwrap();
+    s.event(Input::FocusGained);
+    s.event(Input::Text("a".into()));
+    let commands = s
+        .display_list([500.0, 600.0], &mut Metrics)
+        .commands
+        .clone();
+    assert!(
+        !commands
+            .iter()
+            .any(|cmd| matches!(cmd, DisplayCommand::Text { text, .. } if text == "Search notes…"))
+    );
+}
+
+#[test]
+fn css_min_max_dimensions_constrain_layout_and_reflow_live() {
+    let mut s = scene(vec![
+        Element::new(1, Widget::Panel).style_id("box").layout(
+            Layout::new()
+                .width(Length::Px(50.0))
+                .height(Length::Px(20.0)),
+        ),
+    ]);
+    s.set_stylesheet("#box { min-width: 120px; min-height: 40px; max-height: 80px; }")
+        .unwrap();
+    s.layout([500.0, 600.0], &mut Metrics);
+    let b = s.bounds(ElementId(1)).unwrap();
+    assert_eq!((b.width, b.height), (120.0, 40.0));
+
+    s.set_stylesheet("#box { max-width: 30px; min-height: 100px; max-height: none; }")
+        .unwrap();
+    s.layout([500.0, 600.0], &mut Metrics);
+    let b = s.bounds(ElementId(1)).unwrap();
+    assert_eq!((b.width, b.height), (30.0, 100.0));
+
+    assert!(s.set_stylesheet("#box { min-width: 1000001px; }").is_err());
+    assert_eq!(s.bounds(ElementId(1)).unwrap().width, 30.0);
 }

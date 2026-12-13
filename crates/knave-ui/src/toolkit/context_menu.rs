@@ -33,14 +33,16 @@ impl Scene {
         self.paint_dirty = true;
         Ok(())
     }
-    pub(super) fn context_at(&mut self, position: [f32; 2]) {
+    pub(super) fn context_at(&mut self, position: [f32; 2]) -> bool {
         let mut current = self.top_node(position);
         while let Some(i) = current {
             if matches!(self.nodes[i].element.widget, Widget::ContextMenu { .. }) {
-                let _ = self.open_context_menu(self.nodes[i].element.id, position);
-                return;
+                return self
+                    .open_context_menu(self.nodes[i].element.id, position)
+                    .is_ok();
             }
             current = self.nodes[i].parent;
         }
+        false
     }
 }

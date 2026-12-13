@@ -1650,11 +1650,11 @@ fn cutting_reports_clipboard_and_resulting_value_without_losing_unicode() {
     key(&mut s, Key::Left, true);
     s.display_list([400.0, 400.0], &mut Metrics);
     assert_eq!(
-        editor_key(&mut s, Key::C, true, false),
+        editor_key(&mut s, Key::Character('c'), true, false),
         Some(Action::Copy("👨‍👩‍👧‍👦".into()))
     );
     assert_eq!(
-        editor_key(&mut s, Key::X, true, false),
+        editor_key(&mut s, Key::Character('x'), true, false),
         Some(Action::Cut {
             id: ElementId(1),
             copied: "👨‍👩‍👧‍👦".into(),
@@ -1667,7 +1667,7 @@ fn cutting_reports_clipboard_and_resulting_value_without_losing_unicode() {
     };
     assert_eq!(edit.text(), "keep ");
     assert!(edit.selection().is_empty());
-    assert_eq!(editor_key(&mut s, Key::X, true, false), None);
+    assert_eq!(editor_key(&mut s, Key::Character('x'), true, false), None);
 }
 
 #[test]
@@ -1682,15 +1682,15 @@ fn text_submission_and_clipboard_shortcuts_ignore_repeats() {
         Some(Action::Submitted(ElementId(1), "abc".into()))
     );
     assert_eq!(
-        editor_key(&mut s, Key::V, true, false),
+        editor_key(&mut s, Key::Character('v'), true, false),
         Some(Action::RequestPaste(ElementId(1)))
     );
     for (key, control) in [
         (Key::Enter, false),
-        (Key::A, true),
-        (Key::C, true),
-        (Key::X, true),
-        (Key::V, true),
+        (Key::Character('a'), true),
+        (Key::Character('c'), true),
+        (Key::Character('x'), true),
+        (Key::Character('v'), true),
     ] {
         assert_eq!(editor_key(&mut s, key, control, true), None);
     }
@@ -2033,7 +2033,7 @@ fn measured_text_extents_are_clamped_before_layout() {
                     .all(|value| value.is_finite())
             }
             DisplayCommand::Image { .. } => true,
-            DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => true,
+            DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity | _ => true,
         }
     }));
 }
@@ -2054,6 +2054,7 @@ fn large_but_valid_padding_on_small_viewport_clips_content_safely() {
             | DisplayCommand::Text { .. }
             | DisplayCommand::RichText { .. } => return false,
             DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => return true,
+            _ => return false,
         };
         [bounds.x, bounds.y, bounds.width, bounds.height]
             .iter()
@@ -2131,9 +2132,9 @@ fn password_is_masked_in_paint_clipboard_semantics_and_ime() {
             ..KeyModifiers::default()
         },
     };
-    s.event(press(Key::A, true));
-    assert_eq!(s.event(press(Key::C, true)).action, None);
-    assert_eq!(s.event(press(Key::X, true)).action, None);
+    s.event(press(Key::Character('a'), true));
+    assert_eq!(s.event(press(Key::Character('c'), true)).action, None);
+    assert_eq!(s.event(press(Key::Character('x'), true)).action, None);
     let state = s.text_input_state().unwrap();
     assert!(state.text.is_empty());
     assert_eq!((state.cursor, state.anchor), (0, 0));
@@ -2906,4 +2907,479 @@ fn application_content_insertion_point_precedes_modal_paint() {
             |command| matches!(command, DisplayCommand::Text { text, .. } if text == "Dialog")
         )
     );
+}
+
+#[test]
+fn ellipsize_truncates_overflowing_text_toast_button_and_checkbox() {
+    use unicode_segmentation::UnicodeSegmentation;
+    struct WrapMetrics;
+    impl TextMeasurer for WrapMetrics {
+        fn measure(&mut self, text: &str, style: &TextStyle, width: f32) -> TextLayout {
+            let max_cols = (width / 8.0).floor().max(1.0) as usize;
+            let count = text.graphemes(true).count();
+            let (measured_w, lines) = if style.wrap == knave_ui::TextWrap::None {
+                (count as f32 * 8.0, 1usize)
+            } else {
+                let cols = count.min(max_cols);
+                let lines = count.max(1).div_ceil(max_cols);
+                (cols as f32 * 8.0, lines)
+            };
+            TextLayout {
+                size: [measured_w, lines as f32 * style.line_height],
+                ..Default::default()
+            }
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            self.measure(
+                &spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+                style,
+                width,
+            )
+        }
+    }
+
+    let mut s = Scene::new(Element::new(0, Widget::Panel).children(vec![
+        Element::new(1, Widget::Text("Hello   World".into()))
+            .ellipsize(true)
+            .layout(Layout::new().width(Length::Px(56.0)).height(Length::Px(18.0))),
+        Element::new(2, Widget::Text("ab👨‍👩‍👧‍👦cd".into()))
+            .ellipsize(true)
+            .layout(Layout::new().width(Length::Px(32.0)).height(Length::Px(18.0))),
+        Element::new(3, Widget::Button("Long Action Button".into()))
+            .ellipsize(true)
+            .layout(Layout::new().width(Length::Px(96.0)).height(Length::Px(36.0))),
+        Element::new(
+            4,
+            Widget::Checkbox {
+                label: "Very long option".into(),
+                checked: true,
+            },
+        )
+        .ellipsize(true)
+        .layout(Layout::new().width(Length::Px(100.0)).height(Length::Px(36.0))),
+        Element::toast(5, "Notification message", std::time::Duration::from_secs(5))
+            .ellipsize(true)
+            .layout(Layout::new().width(Length::Px(80.0)).height(Length::Px(22.0))),
+        Element::new(6, Widget::Text("Tiny".into()))
+            .ellipsize(true)
+            .layout(Layout::new().width(Length::Px(4.0)).height(Length::Px(18.0))),
+    ]))
+    .unwrap();
+    let texts: Vec<_> = s
+        .display_list([400.0, 400.0], &mut WrapMetrics)
+        .commands
+        .iter()
+        .filter_map(|cmd| match cmd {
+            DisplayCommand::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"Hello…".to_owned()), "{texts:?}");
+    assert!(texts.contains(&"ab👨‍👩‍👧‍👦…".to_owned()), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.ends_with('…') && t.starts_with("Long ")),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.ends_with('…') && t.starts_with("Very")),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.ends_with('…') && t.starts_with("Notif")),
+        "{texts:?}"
+    );
+    assert!(!texts.iter().any(|t| t == "Tiny" || t == "…"), "{texts:?}");
+}
+
+#[test]
+fn text_edit_word_navigation_deletion_and_undo_redo() {
+    fn primary_mod(shift: bool) -> KeyModifiers {
+        let mut modifiers = KeyModifiers {
+            shift,
+            ..Default::default()
+        };
+        #[cfg(target_os = "macos")]
+        {
+            modifiers.logo = true;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            modifiers.control = true;
+        }
+        modifiers
+    }
+    let press_primary = |s: &mut Scene, key, shift| {
+        s.event(Input::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers: primary_mod(shift),
+        })
+    };
+
+    let mut s = scene(vec![
+        Element::new(
+            1,
+            Widget::TextInput(TextEdit::new("alpha beta gamma").unwrap()),
+        ),
+        Element::new(
+            2,
+            Widget::TextInput(
+                TextEdit::new("secret pass")
+                    .unwrap()
+                    .with_mode(InputMode::Password)
+                    .unwrap(),
+            ),
+        ),
+    ]);
+    s.set_focus(Some(ElementId(1))).unwrap();
+
+    // Jump left by word and select previous word.
+    press_primary(&mut s, Key::Left, false);
+    press_primary(&mut s, Key::Left, true);
+    let Some(Widget::TextInput(edit)) = s.widget(ElementId(1)) else {
+        panic!()
+    };
+    assert_eq!(edit.selected_text(), "beta ");
+
+    // Delete word forward/backward and test undo/redo.
+    let res = press_primary(&mut s, Key::Backspace, false);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "alpha gamma".into()))
+    );
+    let res = press_primary(&mut s, Key::Backspace, false);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "gamma".into()))
+    );
+
+    let res = press_primary(&mut s, Key::Character('z'), false);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "alpha gamma".into()))
+    );
+    let res = press_primary(&mut s, Key::Character('z'), true);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "gamma".into()))
+    );
+    let res = press_primary(&mut s, Key::Character('z'), false);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "alpha gamma".into()))
+    );
+    let res = press_primary(&mut s, Key::Character('y'), false);
+    assert_eq!(
+        res.action,
+        Some(Action::TextChanged(ElementId(1), "gamma".into()))
+    );
+
+    // Password fields jump to boundaries instead of leaking word lengths.
+    s.set_focus(Some(ElementId(2))).unwrap();
+    press_primary(&mut s, Key::Left, false);
+    let Some(Widget::TextInput(pw)) = s.widget(ElementId(2)) else {
+        panic!()
+    };
+    assert_eq!(pw.cursor(), 0);
+}
+
+#[test]
+fn text_edit_double_and_triple_click_and_no_advance_safety() {
+    let mut s = scene(vec![Element::new(
+        1,
+        Widget::TextInput(TextEdit::new("one two three").unwrap()),
+    )]);
+    let b = s.bounds(ElementId(1)).unwrap();
+    let word_pos = [b.x + 10.0 + 5.0 * 8.0, b.y + 10.0];
+
+    // Without advancing the scene clock (clock == 0), repeated clicks remain single clicks.
+    click(&mut s, word_pos);
+    click(&mut s, word_pos);
+    let Some(Widget::TextInput(edit)) = s.widget(ElementId(1)) else {
+        panic!()
+    };
+    assert!(edit.selection().is_empty());
+
+    // Advancing past the double-click threshold (400ms) starts a fresh sequence, then
+    // double-click selects the word and triple-click selects all.
+    s.advance(std::time::Duration::from_millis(500));
+    click(&mut s, word_pos);
+    s.advance(std::time::Duration::from_millis(650));
+    click(&mut s, word_pos);
+    let Some(Widget::TextInput(edit)) = s.widget(ElementId(1)) else {
+        panic!()
+    };
+    assert_eq!(edit.selected_text(), "two");
+
+    s.advance(std::time::Duration::from_millis(800));
+    click(&mut s, word_pos);
+    let Some(Widget::TextInput(edit)) = s.widget(ElementId(1)) else {
+        panic!()
+    };
+    assert_eq!(edit.selected_text(), "one two three");
+}
+
+#[test]
+fn multiline_text_input_page_keys_and_wheel_scroll() {
+    struct LineMetrics;
+    impl TextMeasurer for LineMetrics {
+        fn measure(&mut self, text: &str, style: &TextStyle, _width: f32) -> TextLayout {
+            let mut carets = Vec::new();
+            let mut y = 0.0;
+            let mut max_w = 0.0f32;
+            let mut offset = 0;
+            for line in text.split('\n') {
+                for (col, (byte, _)) in line.char_indices().enumerate() {
+                    carets.push(Caret {
+                        byte: offset + byte,
+                        x: col as f32 * 8.0,
+                        y,
+                        height: style.line_height,
+                    });
+                }
+                carets.push(Caret {
+                    byte: offset + line.len(),
+                    x: line.chars().count() as f32 * 8.0,
+                    y,
+                    height: style.line_height,
+                });
+                max_w = max_w.max(line.chars().count() as f32 * 8.0);
+                offset += line.len() + 1;
+                y += style.line_height;
+            }
+            TextLayout {
+                size: [max_w, y],
+                carets,
+            }
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            self.measure(
+                &spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+                style,
+                width,
+            )
+        }
+    }
+
+    let lines = (0..12)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut s = Scene::new(Element::new(0, Widget::Panel).children(vec![
+        Element::new(1, Widget::TextInput(TextEdit::multiline(lines).unwrap()))
+            .layout(Layout::new().height(Length::Px(72.0))),
+    ]))
+    .unwrap();
+    s.layout([300.0, 200.0], &mut LineMetrics);
+    s.set_focus(Some(ElementId(1))).unwrap();
+
+    // Place caret at start, then PageDown/PageUp.
+    key(&mut s, Key::Home, false);
+    s.event(Input::Key {
+        key: Key::Home,
+        pressed: true,
+        repeat: false,
+        modifiers: KeyModifiers {
+            control: true,
+            ..Default::default()
+        },
+    });
+    let res = s.event(Input::Key {
+        key: Key::PageDown,
+        pressed: true,
+        repeat: false,
+        modifiers: KeyModifiers::default(),
+    });
+    assert!(res.handled);
+    let Some(Widget::TextInput(edit)) = s.widget(ElementId(1)) else {
+        panic!()
+    };
+    assert!(edit.cursor() > 10, "expected PageDown to advance caret");
+
+    let scrolled = s.event(Input::Scroll {
+        position: [20.0, 20.0],
+        delta: [0.0, 36.0],
+    });
+    assert!(scrolled.handled);
+    assert!(scrolled.redraw);
+}
+
+#[test]
+fn collection_page_up_and_page_down_step_by_visible_rows() {
+    let items = (1..=30)
+        .map(|i| CollectionItem::new(i, format!("Item {i}")))
+        .collect();
+    let list = Collection::new(CollectionKind::List, items).unwrap();
+    let mut s = Scene::new(Element::new(0, Widget::Panel).children(vec![
+        Element::new(1, Widget::Collection(list)).layout(Layout::new().height(Length::Px(180.0))),
+    ]))
+    .unwrap();
+    s.layout([300.0, 200.0], &mut Metrics);
+    s.set_focus(Some(ElementId(1))).unwrap();
+
+    let down = s.event(Input::Key {
+        key: Key::PageDown,
+        pressed: true,
+        repeat: false,
+        modifiers: KeyModifiers::default(),
+    });
+    assert!(down.handled);
+    assert_eq!(down.action, Some(Action::Selected(ElementId(1), 6)));
+
+    let up = s.event(Input::Key {
+        key: Key::PageUp,
+        pressed: true,
+        repeat: false,
+        modifiers: KeyModifiers::default(),
+    });
+    assert!(up.handled);
+    assert_eq!(up.action, Some(Action::Selected(ElementId(1), 1)));
+}
+
+#[test]
+fn layout_min_max_constraints_justify_and_spacer() {
+    let mut s = Scene::new(Element::new(0, Widget::Panel).children(vec![
+        Element::new(1, Widget::Panel)
+            .layout(
+                Layout::new()
+                    .flow(Flow::Row)
+                    .gap(0.0)
+                    .justify(Justify::SpaceBetween)
+                    .height(Length::Px(40.0)),
+            )
+            .children(vec![
+                Element::new(10, Widget::Panel)
+                    .layout(Layout::new().width(Length::Px(50.0)).height(Length::Px(20.0))),
+                Element::new(11, Widget::Panel)
+                    .layout(Layout::new().width(Length::Px(50.0)).height(Length::Px(20.0))),
+                Element::new(12, Widget::Panel)
+                    .layout(Layout::new().width(Length::Px(50.0)).height(Length::Px(20.0))),
+            ]),
+        Element::new(2, Widget::Panel)
+            .layout(
+                Layout::new()
+                    .flow(Flow::Row)
+                    .gap(0.0)
+                    .justify(Justify::Center)
+                    .height(Length::Px(40.0)),
+            )
+            .children(vec![
+                Element::new(20, Widget::Panel).layout(
+                    Layout::new()
+                        .width(Length::Px(20.0))
+                        .min_width(60.0)
+                        .max_width(40.0)
+                        .height(Length::Px(20.0)),
+                ),
+            ]),
+        Element::new(3, Widget::Panel)
+            .layout(Layout::new().flow(Flow::Row).gap(0.0).height(Length::Px(40.0)))
+            .children(vec![
+                Element::new(30, Widget::Panel)
+                    .layout(Layout::new().width(Length::Px(50.0)).height(Length::Px(20.0))),
+                Element::spacer(31),
+                Element::new(32, Widget::Panel)
+                    .layout(Layout::new().width(Length::Px(50.0)).height(Length::Px(20.0))),
+            ]),
+    ]))
+    .unwrap();
+    s.layout([350.0, 200.0], &mut Metrics);
+
+    assert_eq!(s.bounds(ElementId(10)).unwrap().x, 0.0);
+    assert_eq!(s.bounds(ElementId(11)).unwrap().x, 150.0);
+    assert_eq!(s.bounds(ElementId(12)).unwrap().x, 300.0);
+
+    // min_width takes precedence over max_width (60px) and is centered in 350px => x = 145.0.
+    let constrained = s.bounds(ElementId(20)).unwrap();
+    assert_eq!(constrained.width, 60.0);
+    assert_eq!(constrained.x, 145.0);
+
+    // Spacer pushes trailing sibling to the right edge.
+    assert_eq!(s.bounds(ElementId(31)).unwrap().width, 250.0);
+    assert_eq!(s.bounds(ElementId(32)).unwrap().x, 300.0);
+}
+
+#[test]
+fn event_result_handled_distinguishes_widget_keys_from_shortcuts() {
+    let mut s = scene(vec![
+        Element::new(1, Widget::TextInput(TextEdit::new("hello").unwrap())),
+        Element::new(2, Widget::Button("Click".into())),
+    ]);
+    s.set_focus(Some(ElementId(1))).unwrap();
+
+    // Handled typing and built-in editing shortcuts.
+    assert!(
+        s.event(Input::Key {
+            key: Key::Character('k'),
+            pressed: true,
+            repeat: false,
+            modifiers: KeyModifiers::default(),
+        })
+        .handled
+    );
+    let mut primary = KeyModifiers::default();
+    #[cfg(target_os = "macos")]
+    {
+        primary.logo = true;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        primary.control = true;
+    }
+    assert!(
+        s.event(Input::Key {
+            key: Key::Character('a'),
+            pressed: true,
+            repeat: false,
+            modifiers: primary,
+        })
+        .handled
+    );
+    // Application shortcuts and Escape when idle remain unhandled for the host.
+    assert!(
+        !s.event(Input::Key {
+            key: Key::Character('k'),
+            pressed: true,
+            repeat: false,
+            modifiers: primary,
+        })
+        .handled
+    );
+    assert!(
+        !s.event(Input::Key {
+            key: Key::Escape,
+            pressed: true,
+            repeat: false,
+            modifiers: KeyModifiers::default(),
+        })
+        .handled
+    );
+}
+
+#[test]
+fn display_list_build_error_converts_via_std_error() {
+    fn fail_transform() -> Result<(), Box<dyn std::error::Error>> {
+        let mut b = knave_ui::DisplayListBuilder::new(1, knave_ui::Color::BACKGROUND);
+        b.pop_transform()?;
+        Ok(())
+    }
+    let err = fail_transform().unwrap_err();
+    assert!(err.to_string().contains("transform"));
 }

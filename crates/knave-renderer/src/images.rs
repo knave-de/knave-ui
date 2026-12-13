@@ -587,7 +587,7 @@ fn fitted_geometry(bounds: Rect, image: &UiImage, style: ImageStyle) -> (Rect, [
                 )
             }
         }
-        ImageFit::Cover => {
+        ImageFit::Cover | _ => {
             if source_ratio > target_ratio {
                 let width = target_ratio / source_ratio;
                 ((bounds), [(1.0 - width) * 0.5, 0.0, width, 1.0])

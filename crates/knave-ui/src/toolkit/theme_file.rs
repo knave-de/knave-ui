@@ -5,6 +5,7 @@ use std::{fmt, io, path::PathBuf};
 const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 
 /// Errors loading a selected theme file. A missing file is represented as `Ok(None)`.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum ThemeFileError {
     InvalidName,
@@ -169,7 +170,7 @@ fn watch_files(
                 if let Some(ready) = ready.take() {
                     let _ = ready.send(Err(error.to_string()));
                 } else {
-                    eprintln!("theme file watcher: {error}");
+                    log::warn!("theme file watcher: {error}");
                 }
                 return;
             }
@@ -204,7 +205,7 @@ fn watch_files(
             if let Some(ready) = ready.take() {
                 let _ = ready.send(Err("no theme config or CSS paths could be watched".into()));
             } else {
-                eprintln!("theme file watcher: no config or CSS paths could be watched");
+                log::warn!("theme file watcher: no config or CSS paths could be watched");
             }
             return;
         }

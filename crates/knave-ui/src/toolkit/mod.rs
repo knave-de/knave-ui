@@ -40,6 +40,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 pub use text_edit::{InputMode, TextEdit, TextValidation};
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneStats {
     pub layouts: u64,
@@ -104,6 +105,7 @@ pub struct Scene {
     key_pressed: Option<ElementId>,
     pointer: [f32; 2],
     pointer_inside: bool,
+    last_click: Option<(ElementId, [f32; 2], std::time::Duration, u8)>,
     menu: Option<MenuState>,
     scopes: Vec<(ElementId, Option<ElementId>)>,
     measure_dirty: bool,
@@ -229,6 +231,10 @@ impl Scene {
                     a.as_ref().zip(b.as_ref()).is_some_and(|(a, b)| {
                         a.width != b.width
                             || a.height != b.height
+                            || a.min_width != b.min_width
+                            || a.max_width != b.max_width
+                            || a.min_height != b.min_height
+                            || a.max_height != b.max_height
                             || a.padding != b.padding
                             || a.borders != b.borders
                             || a.margin != b.margin
@@ -376,6 +382,7 @@ impl Scene {
             key_pressed: None,
             pointer: [0.0; 2],
             pointer_inside: false,
+            last_click: None,
             menu: None,
             scopes: Vec::new(),
             measure_dirty: true,
@@ -742,6 +749,9 @@ impl Scene {
         next.key_pressed = self.key_pressed;
         next.pointer = self.pointer;
         next.pointer_inside = self.pointer_inside;
+        next.last_click = self
+            .last_click
+            .filter(|(id, _, _, _)| next.indices.contains_key(id));
         next.menu = self.menu.take();
         next.scopes = std::mem::take(&mut self.scopes);
         next.stats = self.stats;
@@ -821,6 +831,10 @@ impl Scene {
                 .is_some_and(|(before, after)| {
                     before.width != after.width
                         || before.height != after.height
+                        || before.min_width != after.min_width
+                        || before.max_width != after.max_width
+                        || before.min_height != after.min_height
+                        || before.max_height != after.max_height
                         || before.padding != after.padding
                         || before.borders != after.borders
                         || before.margin != after.margin
@@ -951,6 +965,12 @@ impl Scene {
         {
             self.menu = None;
         }
+        if self
+            .last_click
+            .is_some_and(|(id, _, _, _)| self.within(self.indices[&id], parent))
+        {
+            self.last_click = None;
+        }
     }
     fn build_paint_order(&self) -> Vec<usize> {
         let mut order = Vec::with_capacity(self.nodes.len());
@@ -990,6 +1010,10 @@ fn apply_layout_style(layout: &mut Layout, style: &ComputedStyle) {
     layout.gap = style.gap;
     layout.width = style.width;
     layout.height = style.height;
+    layout.min_width = style.min_width;
+    layout.max_width = style.max_width;
+    layout.min_height = style.min_height;
+    layout.max_height = style.max_height;
 }
 fn validate(e: &Element) -> Result<(), UiError> {
     let l = e.layout;
@@ -1068,6 +1092,10 @@ fn validate(e: &Element) -> Result<(), UiError> {
                     if !x.is_finite() || !(0.0..=MAX_LAYOUT_METRIC).contains(&x)
             )
         })
+        || [l.min_width, l.max_width, l.min_height, l.max_height]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite() || !(0.0..=MAX_LAYOUT_METRIC).contains(&v))
         || matches!(l.flow, Flow::Grid { columns: 0 })
     {
         return Err(UiError::InvalidLayout);

@@ -567,7 +567,7 @@ fn create_buffer(font_system: &mut FontSystem, item: &TextItem<'_>) -> Buffer {
     buffer.set_wrap(match item.style.wrap {
         TextWrap::None => Wrap::None,
         TextWrap::Word => Wrap::Word,
-        TextWrap::WordOrGlyph => Wrap::WordOrGlyph,
+        TextWrap::WordOrGlyph | _ => Wrap::WordOrGlyph,
     });
     let family = match item.style.font_family.as_str() {
         "serif" => Family::Serif,
@@ -583,12 +583,14 @@ fn create_buffer(font_system: &mut FontSystem, item: &TextItem<'_>) -> Buffer {
             knave_ui::FontStyle::Normal => glyphon::cosmic_text::Style::Normal,
             knave_ui::FontStyle::Italic => glyphon::cosmic_text::Style::Italic,
             knave_ui::FontStyle::Oblique => glyphon::cosmic_text::Style::Oblique,
+            _ => glyphon::cosmic_text::Style::Normal,
         })
         .weight(Weight(item.style.weight.clamp(1, 1000)));
     let align = match item.style.align {
         TextAlign::Start => None,
         TextAlign::Center => Some(glyphon::cosmic_text::Align::Center),
         TextAlign::End => Some(glyphon::cosmic_text::Align::End),
+        _ => None,
     };
     if let Some(spans) = item.spans {
         buffer.set_rich_text(
@@ -610,6 +612,7 @@ fn create_buffer(font_system: &mut FontSystem, item: &TextItem<'_>) -> Buffer {
                     knave_ui::FontStyle::Normal => glyphon::cosmic_text::Style::Normal,
                     knave_ui::FontStyle::Italic => glyphon::cosmic_text::Style::Italic,
                     knave_ui::FontStyle::Oblique => glyphon::cosmic_text::Style::Oblique,
+                    _ => glyphon::cosmic_text::Style::Normal,
                 };
                 let metrics = Metrics::new(
                     sane_font_metric(span.font_size.unwrap_or(item.style.font_size)),

@@ -1,6 +1,7 @@
 use super::*;
 
 /// Semantic roles are independent of paint and are available to platform adapters.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Role {
     #[default]
@@ -38,6 +39,7 @@ pub enum Role {
     Dialog,
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Semantics {
     pub role: Option<Role>,
@@ -50,7 +52,45 @@ pub struct Semantics {
     pub invalid: bool,
     pub busy: bool,
 }
+impl Semantics {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn role(mut self, role: Role) -> Self {
+        self.role = Some(role);
+        self
+    }
+    pub fn heading_level(mut self, level: crate::HeadingLevel) -> Self {
+        self.heading_level = Some(level);
+        self
+    }
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+    pub fn description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+    pub fn controls(mut self, controls: ElementId) -> Self {
+        self.controls = Some(controls);
+        self
+    }
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
+        self
+    }
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+    pub fn busy(mut self, busy: bool) -> Self {
+        self.busy = busy;
+        self
+    }
+}
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessibleNode {
     pub id: ElementId,
@@ -127,7 +167,14 @@ impl Scene {
                         .name
                         .clone()
                         .unwrap_or_else(|| if matches!(e.widget, Widget::TextInput(_) | Widget::ComboBox { .. }) { String::new() } else { e.widget.label().to_owned() }),
-                    description: e.semantics.description.clone(),
+                    description: e.semantics.description.clone().or_else(|| match &e.widget {
+                        Widget::TextInput(edit) | Widget::ComboBox { edit, .. }
+                            if !edit.placeholder().is_empty() =>
+                        {
+                            Some(edit.placeholder().to_owned())
+                        }
+                        _ => None,
+                    }),
                     controls: e.semantics.controls,
                     bounds: node.bounds,
                     disabled: state.disabled,

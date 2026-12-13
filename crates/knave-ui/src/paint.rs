@@ -114,6 +114,7 @@ impl Default for ShapePaint {
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextWrap {
     None,
@@ -122,6 +123,7 @@ pub enum TextWrap {
     WordOrGlyph,
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextAlign {
     #[default]
@@ -131,6 +133,7 @@ pub enum TextAlign {
 }
 
 /// Shared heading typography in logical pixels.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum HeadingLevel {
     H1,
@@ -138,6 +141,7 @@ pub enum HeadingLevel {
     H3,
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum FontStyle {
     #[default]
@@ -192,6 +196,7 @@ impl Default for TextStyle {
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ImageFit {
     #[default]

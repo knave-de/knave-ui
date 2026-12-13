@@ -1,6 +1,9 @@
 use super::{MAX_TEXT_BYTES, UiError};
 use unicode_segmentation::UnicodeSegmentation;
 
+const MAX_UNDO_HISTORY: usize = 128;
+
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum InputMode {
     #[default]
@@ -21,14 +24,28 @@ pub struct TextValidation {
 }
 
 /// UTF-8 editing state. Selection endpoints are grapheme boundaries.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TextEdit {
     text: String,
     mode: InputMode,
     validation: TextValidation,
+    placeholder: String,
     cursor: usize,
     anchor: usize,
     pub(crate) preedit: String,
+    undo_stack: Vec<(String, usize, usize)>,
+    redo_stack: Vec<(String, usize, usize)>,
+}
+impl PartialEq for TextEdit {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.mode == other.mode
+            && self.validation == other.validation
+            && self.placeholder == other.placeholder
+            && self.cursor == other.cursor
+            && self.anchor == other.anchor
+            && self.preedit == other.preedit
+    }
 }
 impl TextEdit {
     pub fn new(text: impl Into<String>) -> Result<Self, UiError> {
@@ -40,10 +57,13 @@ impl TextEdit {
         Ok(Self {
             mode: InputMode::Text,
             validation: TextValidation::default(),
+            placeholder: String::new(),
             cursor: text.len(),
             anchor: text.len(),
             text,
             preedit: String::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
         })
     }
     pub fn with_mode(mut self, mode: InputMode) -> Result<Self, UiError> {
@@ -67,7 +87,19 @@ impl TextEdit {
             return Err(UiError::TextTooLong);
         }
         result.insert(&text);
+        result.undo_stack.clear();
         Ok(result)
+    }
+    pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Result<Self, UiError> {
+        let placeholder = placeholder.into();
+        if placeholder.len() > MAX_TEXT_BYTES {
+            return Err(UiError::TextTooLong);
+        }
+        self.placeholder = placeholder.chars().filter(|c| !c.is_control()).collect();
+        Ok(self)
+    }
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
     }
     pub fn mode(&self) -> InputMode {
         self.mode
@@ -191,6 +223,118 @@ impl TextEdit {
         };
         self.place(next, extend);
     }
+    /// Move the caret by one Unicode word boundary. Password fields move to
+    /// the field edges without exposing word structure.
+    pub fn move_word(&mut self, right: bool, extend: bool) {
+        if self.mode == InputMode::Password {
+            self.place(if right { self.text.len() } else { 0 }, extend);
+            return;
+        }
+        let target = if right {
+            self.text
+                .split_word_bound_indices()
+                .filter_map(|(start, seg)| {
+                    let end = start + seg.len();
+                    (end > self.cursor && !seg.chars().all(char::is_whitespace)).then_some(end)
+                })
+                .next()
+                .unwrap_or(self.text.len())
+        } else {
+            self.text
+                .split_word_bound_indices()
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .find(|(start, seg)| *start < self.cursor && !seg.chars().all(char::is_whitespace))
+                .map_or(0, |(start, _)| start)
+        };
+        self.place(target, extend);
+    }
+    /// Select the Unicode word containing `byte`. Password fields select all
+    /// characters so word boundaries are never leaked.
+    pub fn select_word_at(&mut self, byte: usize) {
+        if self.mode == InputMode::Password {
+            self.select_all();
+            return;
+        }
+        let clamped = self
+            .text
+            .grapheme_indices(true)
+            .map(|(i, _)| i)
+            .chain([self.text.len()])
+            .take_while(|i| *i <= byte)
+            .last()
+            .unwrap_or(0);
+        let segments: Vec<_> = self.text.split_word_bound_indices().collect();
+        if let Some((index, &(start, seg))) = segments
+            .iter()
+            .enumerate()
+            .find(|(_, (start, seg))| clamped >= *start && clamped < *start + seg.len())
+        {
+            if clamped == start
+                && seg.chars().all(char::is_whitespace)
+                && index > 0
+                && !segments[index - 1].1.chars().all(char::is_whitespace)
+            {
+                let (prev_start, prev_seg) = segments[index - 1];
+                self.anchor = prev_start;
+                self.cursor = prev_start + prev_seg.len();
+            } else {
+                self.anchor = start;
+                self.cursor = start + seg.len();
+            }
+        } else if let Some(&(start, seg)) = segments.last() {
+            self.anchor = start;
+            self.cursor = start + seg.len();
+        }
+    }
+    /// Delete the current selection, or the word before/after the caret.
+    pub fn delete_word(&mut self, forward: bool) -> bool {
+        if self.selection().is_empty() {
+            self.move_word(forward, true);
+        }
+        self.insert("")
+    }
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_HISTORY {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack
+            .push((self.text.clone(), self.cursor, self.anchor));
+        self.redo_stack.clear();
+    }
+    /// Restore the previous editing state if available.
+    pub fn undo(&mut self) -> bool {
+        let Some((text, cursor, anchor)) = self.undo_stack.pop() else {
+            return false;
+        };
+        if self.redo_stack.len() >= MAX_UNDO_HISTORY {
+            self.redo_stack.remove(0);
+        }
+        self.redo_stack
+            .push((self.text.clone(), self.cursor, self.anchor));
+        self.text = text;
+        self.cursor = cursor;
+        self.anchor = anchor;
+        self.preedit.clear();
+        true
+    }
+    /// Reapply the most recently undone edit if available.
+    pub fn redo(&mut self) -> bool {
+        let Some((text, cursor, anchor)) = self.redo_stack.pop() else {
+            return false;
+        };
+        if self.undo_stack.len() >= MAX_UNDO_HISTORY {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack
+            .push((self.text.clone(), self.cursor, self.anchor));
+        self.text = text;
+        self.cursor = cursor;
+        self.anchor = anchor;
+        self.preedit.clear();
+        true
+    }
     pub fn insert(&mut self, text: &str) -> bool {
         let filtered: String = text
             .chars()
@@ -210,6 +354,7 @@ impl TextEdit {
         if filtered.is_empty() && range.is_empty() {
             return false;
         }
+        self.push_undo();
         self.text.replace_range(range.clone(), &filtered);
         self.cursor = range.start + filtered.len();
         self.anchor = self.cursor;
@@ -236,6 +381,7 @@ impl TextEdit {
         if !self.text.is_char_boundary(start) || !self.text.is_char_boundary(end) || start == end {
             return false;
         }
+        self.push_undo();
         self.text.replace_range(start..end, "");
         self.cursor = start;
         self.anchor = start;

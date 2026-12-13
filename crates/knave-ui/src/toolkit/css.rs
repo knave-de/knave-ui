@@ -80,6 +80,7 @@ const LIGHT_MONOCHROME: &str = include_str!("../monochrome-light.css");
 const DARK_HIGH_MONOCHROME: &str = include_str!("../monochrome-high-contrast-dark.css");
 const LIGHT_HIGH_MONOCHROME: &str = include_str!("../monochrome-high-contrast-light.css");
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
     pub style: Style,
@@ -91,6 +92,10 @@ pub struct ComputedStyle {
     pub gap: f32,
     pub width: Length,
     pub height: Length,
+    pub min_width: Option<f32>,
+    pub max_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub max_height: Option<f32>,
     pub content: Option<String>,
     pub(super) width_explicit: bool,
     pub(super) height_explicit: bool,
@@ -116,6 +121,10 @@ impl From<&Element> for ComputedStyle {
             gap: element.layout.gap,
             width: element.layout.width,
             height: element.layout.height,
+            min_width: element.layout.min_width,
+            max_width: element.layout.max_width,
+            min_height: element.layout.min_height,
+            max_height: element.layout.max_height,
             content: None,
             width_explicit: false,
             height_explicit: false,
@@ -123,6 +132,7 @@ impl From<&Element> for ComputedStyle {
         }
     }
 }
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StylesheetError {
     Syntax,
@@ -426,6 +436,10 @@ impl Stylesheet {
                         gap: 0.0,
                         width: Length::Fill,
                         height: Length::Auto,
+                        min_width: None,
+                        max_width: None,
+                        min_height: None,
+                        max_height: None,
                         content: None,
                         width_explicit: false,
                         height_explicit: false,
@@ -574,6 +588,10 @@ fn expand_declaration(name: &str, value: &str) -> Result<Vec<(String, String)>, 
                     | "content"
                     | "width"
                     | "height"
+                    | "min-width"
+                    | "max-width"
+                    | "min-height"
+                    | "max-height"
                     | "line-height"
                     | "font-family"
                     | "text-align"
@@ -719,6 +737,7 @@ fn is_paint_part(name: &str) -> bool {
             | "spinner-dot"
             | "text-selection"
             | "text-caret"
+            | "text-placeholder"
             | "scrollbar-thumb"
             | "menu-surface"
             | "menu-item"
@@ -740,7 +759,12 @@ fn part_supports_property(part: &str, property: &str) -> bool {
                 || property.ends_with("-radius")))
         || (matches!(
             part,
-            "checkbox-mark" | "menu-item" | "collection-item" | "table-header" | "table-cell"
+            "checkbox-mark"
+                | "text-placeholder"
+                | "menu-item"
+                | "collection-item"
+                | "table-header"
+                | "table-cell"
         ) && matches!(
             property,
             "font-size"
@@ -849,6 +873,7 @@ fn known_selector(name: &str) -> bool {
             | "spinner-dot"
             | "text-selection"
             | "text-caret"
+            | "text-placeholder"
             | "scrollbar-thumb"
             | "menu-surface"
             | "menu-item"
@@ -1122,6 +1147,10 @@ pub(super) fn auxiliary(scene: &Scene, kind: &str) -> ComputedStyle {
         gap: 0.0,
         width: Length::Fill,
         height: Length::Auto,
+        min_width: None,
+        max_width: None,
+        min_height: None,
+        max_height: None,
         content: None,
         width_explicit: false,
         height_explicit: false,
@@ -1787,6 +1816,22 @@ fn apply_decl(c: &mut ComputedStyle, name: &str, v: &str) -> Result<(), Styleshe
                 c.height = length;
                 c.height_explicit = true;
             }
+        }
+        "min-width" => c.min_width = Some(px(v)?),
+        "max-width" => {
+            c.max_width = if v.trim() == "none" {
+                None
+            } else {
+                Some(px(v)?)
+            };
+        }
+        "min-height" => c.min_height = Some(px(v)?),
+        "max-height" => {
+            c.max_height = if v.trim() == "none" {
+                None
+            } else {
+                Some(px(v)?)
+            };
         }
         "font-style" => {
             c.style.text.font_style = match v.trim() {

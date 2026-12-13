@@ -23,20 +23,40 @@ impl Scene {
             .as_ref()
             .is_some_and(|style| style.width_explicit)
         {
-            root_bounds.width = resolve(
-                root_layout.width,
-                self.nodes[0].natural[0],
+            root_bounds.width = clamp_constraints(
+                resolve(
+                    root_layout.width,
+                    self.nodes[0].natural[0],
+                    root_bounds.width,
+                ),
+                root_layout.min_width,
+                root_layout.max_width,
+            );
+        } else {
+            root_bounds.width = clamp_constraints(
                 root_bounds.width,
+                root_layout.min_width,
+                root_layout.max_width,
             );
         }
         if root_style
             .as_ref()
             .is_some_and(|style| style.height_explicit)
         {
-            root_bounds.height = resolve(
-                root_layout.height,
-                self.nodes[0].natural[1],
+            root_bounds.height = clamp_constraints(
+                resolve(
+                    root_layout.height,
+                    self.nodes[0].natural[1],
+                    root_bounds.height,
+                ),
+                root_layout.min_height,
+                root_layout.max_height,
+            );
+        } else {
+            root_bounds.height = clamp_constraints(
                 root_bounds.height,
+                root_layout.min_height,
+                root_layout.max_height,
             );
         }
         self.arrange(0, root_bounds, Some(viewport));
@@ -48,8 +68,18 @@ impl Scene {
             let n = &self.nodes[i];
             let l = self.effective_layout(i);
             let area = l.margin.apply(viewport);
-            let w = resolve(l.width, n.natural[0], area.width).min(area.width);
-            let h = resolve(l.height, n.natural[1], area.height).min(area.height);
+            let w = clamp_constraints(
+                resolve(l.width, n.natural[0], area.width),
+                l.min_width,
+                l.max_width,
+            )
+            .min(area.width);
+            let h = clamp_constraints(
+                resolve(l.height, n.natural[1], area.height),
+                l.min_height,
+                l.max_height,
+            )
+            .min(area.height);
             self.arrange(
                 i,
                 Rect::new(
@@ -75,11 +105,17 @@ impl Scene {
             return [0.0; 2];
         }
         let layout = self.effective_layout(i);
-        let available = bounded_extent(match layout.width {
-            Length::Px(w) => w,
-            Length::Percent(fraction) => (width - layout.margin.horizontal()).max(0.0) * fraction,
-            _ => (width - layout.margin.horizontal()).max(0.0),
-        });
+        let available = clamp_constraints(
+            match layout.width {
+                Length::Px(w) => w,
+                Length::Percent(fraction) => {
+                    (width - layout.margin.horizontal()).max(0.0) * fraction
+                }
+                _ => (width - layout.margin.horizontal()).max(0.0),
+            },
+            layout.min_width,
+            layout.max_width,
+        );
         let padding = layout.insets();
         let inner = bounded_extent(available - padding.horizontal()).max(1.0);
         let mut intrinsic = match &self.nodes[i].element.widget {
@@ -243,7 +279,9 @@ impl Scene {
         if let Length::Px(v) = layout.height {
             intrinsic[1] = v;
         }
-        self.nodes[i].natural = [bounded_extent(intrinsic[0]), bounded_extent(intrinsic[1])];
+        intrinsic[0] = clamp_constraints(intrinsic[0], layout.min_width, layout.max_width);
+        intrinsic[1] = clamp_constraints(intrinsic[1], layout.min_height, layout.max_height);
+        self.nodes[i].natural = [intrinsic[0], intrinsic[1]];
         [
             bounded_extent(intrinsic[0] + layout.margin.horizontal()),
             bounded_extent(intrinsic[1] + layout.margin.vertical()),
@@ -377,10 +415,28 @@ impl Scene {
         } else {
             0.0
         };
+        let (justify_offset, extra_gap) =
+            if !scroll && fills == 0 && matches!(l.flow, Flow::Row | Flow::Column) {
+                let remaining = (space - fixed - l.gap * (active.len() - 1) as f32).max(0.0);
+                match l.justify {
+                    Justify::Start => (0.0, 0.0),
+                    Justify::Center => (remaining / 2.0, 0.0),
+                    Justify::End => (remaining, 0.0),
+                    Justify::SpaceBetween => {
+                        if active.len() > 1 {
+                            (0.0, remaining / (active.len() - 1) as f32)
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    }
+                }
+            } else {
+                (0.0, 0.0)
+            };
         let mut cursor = if horizontal {
-            inner.x
+            inner.x + justify_offset
         } else {
-            inner.y - self.nodes[i].scroll
+            inner.y - self.nodes[i].scroll + justify_offset
         };
         let mut grid_y = inner.y - self.nodes[i].scroll;
         let grid_columns = if let Flow::Grid { columns } = l.flow {
@@ -394,10 +450,18 @@ impl Scene {
             let margin = cl.margin;
             let available_w = (inner.width - margin.horizontal()).max(0.0);
             let available_h = (inner.height - margin.vertical()).max(0.0);
-            let mut w = resolve(cl.width, node.natural[0], available_w);
-            let mut h = resolve(cl.height, node.natural[1], available_h);
+            let mut w = clamp_constraints(
+                resolve(cl.width, node.natural[0], available_w),
+                cl.min_width,
+                cl.max_width,
+            );
+            let mut h = clamp_constraints(
+                resolve(cl.height, node.natural[1], available_h),
+                cl.min_height,
+                cl.max_height,
+            );
             if scroll && matches!(cl.height, Length::Auto | Length::Fill) {
-                h = node.natural[1];
+                h = clamp_constraints(node.natural[1], cl.min_height, cl.max_height);
             }
             let r = match l.flow {
                 Flow::Overlay => Rect::new(
@@ -409,14 +473,18 @@ impl Scene {
                 Flow::Grid { columns } => {
                     let cell =
                         ((inner.width - l.gap * (columns - 1) as f32) / columns as f32).max(0.0);
-                    w = resolve(
-                        cl.width,
-                        node.natural[0],
-                        (cell - margin.horizontal()).max(0.0),
+                    w = clamp_constraints(
+                        resolve(
+                            cl.width,
+                            node.natural[0],
+                            (cell - margin.horizontal()).max(0.0),
+                        ),
+                        cl.min_width,
+                        cl.max_width,
                     )
                     .min((cell - margin.horizontal()).max(0.0));
                     if cl.height == Length::Fill {
-                        h = node.natural[1];
+                        h = clamp_constraints(node.natural[1], cl.min_height, cl.max_height);
                     }
                     let r = Rect::new(
                         inner.x + (position % columns) as f32 * (cell + l.gap) + margin.left,
@@ -436,7 +504,11 @@ impl Scene {
                 }
                 Flow::Row => {
                     if cl.width == Length::Fill {
-                        w = (share - margin.horizontal()).max(0.0);
+                        w = clamp_constraints(
+                            (share - margin.horizontal()).max(0.0),
+                            cl.min_width,
+                            cl.max_width,
+                        );
                     }
                     let r = Rect::new(
                         cursor + margin.left,
@@ -445,16 +517,20 @@ impl Scene {
                         w,
                         h,
                     );
-                    cursor += w + margin.horizontal() + l.gap;
+                    cursor += w + margin.horizontal() + l.gap + extra_gap;
                     r
                 }
                 Flow::Column => {
                     if cl.height == Length::Fill {
-                        h = if scroll {
-                            node.natural[1]
-                        } else {
-                            (share - margin.vertical()).max(0.0)
-                        };
+                        h = clamp_constraints(
+                            if scroll {
+                                node.natural[1]
+                            } else {
+                                (share - margin.vertical()).max(0.0)
+                            },
+                            cl.min_height,
+                            cl.max_height,
+                        );
                     }
                     let r = Rect::new(
                         inner.x + margin.left + align(l.align, available_w, w),
@@ -462,7 +538,7 @@ impl Scene {
                         w,
                         h,
                     );
-                    cursor += h + margin.vertical() + l.gap;
+                    cursor += h + margin.vertical() + l.gap + extra_gap;
                     r
                 }
             };
@@ -476,11 +552,20 @@ impl Scene {
         } else {
             layout.margin.vertical()
         };
-        let size = match dimension(layout, axis) {
-            Length::Percent(fraction) => (available - margin).max(0.0) * fraction,
-            Length::Px(value) => value,
-            Length::Auto | Length::Fill => self.nodes[index].natural[axis],
+        let (min, max) = if axis == 0 {
+            (layout.min_width, layout.max_width)
+        } else {
+            (layout.min_height, layout.max_height)
         };
+        let size = clamp_constraints(
+            match dimension(layout, axis) {
+                Length::Percent(fraction) => (available - margin).max(0.0) * fraction,
+                Length::Px(value) => value,
+                Length::Auto | Length::Fill => self.nodes[index].natural[axis],
+            },
+            min,
+            max,
+        );
         size + margin
     }
 }
@@ -498,6 +583,15 @@ fn resolve(length: Length, natural: f32, available: f32) -> f32 {
         Length::Auto => natural.min(available),
         Length::Fill => available,
     })
+}
+fn clamp_constraints(mut size: f32, min: Option<f32>, max: Option<f32>) -> f32 {
+    if let Some(max) = max {
+        size = size.min(max);
+    }
+    if let Some(min) = min {
+        size = size.max(min);
+    }
+    bounded_extent(size)
 }
 fn bounded_extent(value: f32) -> f32 {
     if value.is_finite() {

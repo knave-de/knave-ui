@@ -13,6 +13,7 @@ use crate::{
 const MAX_DISPLAY_COMMANDS_PER_FRAME: usize = 8192;
 const MAX_OPACITY_DEPTH: usize = knave_ui::toolkit::MAX_DEPTH;
 
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum PainterError {
     PrepareText(glyphon::PrepareError),
@@ -401,7 +402,7 @@ impl WgpuPainter {
                         });
                     }
                 }
-                DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => {
+                DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity | _ => {
                     command_index += 1;
                 }
             }
@@ -713,6 +714,7 @@ fn paint_bounds(command: &DisplayCommand) -> Rect {
             bounds, transform, ..
         } => (*bounds, *transform),
         DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => unreachable!(),
+        _ => return Rect::default(),
     };
     transform.transform_rect_bounds(bounds)
 }
@@ -845,13 +847,14 @@ mod tests {
                 DisplayCommand::Shape { .. } => 0,
                 DisplayCommand::Text { .. } | DisplayCommand::RichText { .. } => 1,
                 DisplayCommand::Image { .. } => 2,
-                DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => 3,
+                DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity | _ => 3,
             })
             .collect::<Vec<_>>();
         assert_eq!(kinds, [0, 2, 0]);
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RendererStats {
     pub frames: u64,
