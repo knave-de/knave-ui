@@ -1,34 +1,499 @@
-//! Event-driven, single-window host for retained Knave UI scenes.
+//! Event-driven, single-window winit and wgpu host for retained [`knave_ui`] scenes.
 //!
-//! Clipboard requests use the system clipboard; actions also reach the application.
+//! Implement [`Application`] for your state and action handling, then pass it to
+//! [`run`], [`run_unthemed`], [`run_with_theme_provider`], or [`run_with_options`].
+//!
+//! ```no_run
+//! use knave_app::{AppContext, AppResult, Application};
+//! use knave_ui::toolkit::{Action, Element, Scene, Widget};
+//!
+//! struct Demo {
+//!     scene: Scene,
+//! }
+//!
+//! impl Application for Demo {
+//!     fn scene(&mut self) -> &mut Scene {
+//!         &mut self.scene
+//!     }
+//!
+//!     fn action(&mut self, action: Action, ctx: &mut AppContext<'_>) -> AppResult {
+//!         if matches!(action, Action::Activated(_)) {
+//!             ctx.close();
+//!         }
+//!         Ok(())
+//!     }
+//! }
+//!
+//! # fn main() -> AppResult {
+//! let scene = Scene::new(Element::new(1, Widget::Button("Quit".into())))?;
+//! knave_app::run("Demo", [400.0, 240.0], Demo { scene })
+//! # }
+//! ```
+
 mod clipboard;
 mod theme;
 
-use std::{error::Error, sync::Arc};
+use std::{error::Error, fmt, path::PathBuf, sync::Arc};
 
 use knave_renderer::WgpuPainter;
-use knave_ui::{DisplayCommand, Transform2D, toolkit::*};
+use knave_ui::{DisplayCommand, Transform2D, UiImage, toolkit::*};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalPosition, LogicalSize},
     event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key as NativeKey, ModifiersState, NamedKey},
-    window::{CursorIcon, Window, WindowId},
+    window::{CursorIcon, Fullscreen, Icon as WindowIcon, Window, WindowId},
 };
 
 pub use theme::{ThemeProvider, ThemeSelection};
 
 pub type AppResult<T = ()> = Result<T, Box<dyn Error>>;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HostEvent {
+    DesktopTheme,
+    ThemeFile,
+    Wake,
+}
+
+/// Configuration for a standalone window launched via [`run_with_options`].
+#[non_exhaustive]
+#[derive(Clone)]
+pub struct WindowOptions {
+    pub title: String,
+    pub size: [f64; 2],
+    pub min_size: Option<[f64; 2]>,
+    pub max_size: Option<[f64; 2]>,
+    pub resizable: bool,
+    pub maximized: bool,
+    pub decorations: bool,
+    pub app_id: Option<String>,
+    pub icon: Option<UiImage>,
+    pub theme_provider: Option<Arc<dyn ThemeProvider>>,
+    pub follow_desktop_theme: bool,
+}
+
+impl fmt::Debug for WindowOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WindowOptions")
+            .field("title", &self.title)
+            .field("size", &self.size)
+            .field("min_size", &self.min_size)
+            .field("max_size", &self.max_size)
+            .field("resizable", &self.resizable)
+            .field("maximized", &self.maximized)
+            .field("decorations", &self.decorations)
+            .field("app_id", &self.app_id)
+            .field("icon", &self.icon)
+            .field("has_theme_provider", &self.theme_provider.is_some())
+            .field("follow_desktop_theme", &self.follow_desktop_theme)
+            .finish()
+    }
+}
+
+impl WindowOptions {
+    /// Create window options with the given title and logical `[width, height]`.
+    pub fn new(title: impl Into<String>, size: [f64; 2]) -> Self {
+        Self {
+            title: title.into(),
+            size,
+            min_size: None,
+            max_size: None,
+            resizable: true,
+            maximized: false,
+            decorations: true,
+            app_id: None,
+            icon: None,
+            theme_provider: None,
+            follow_desktop_theme: true,
+        }
+    }
+
+    pub fn min_size(mut self, size: [f64; 2]) -> Self {
+        self.min_size = Some(size);
+        self
+    }
+
+    pub fn max_size(mut self, size: [f64; 2]) -> Self {
+        self.max_size = Some(size);
+        self
+    }
+
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
+    }
+
+    pub fn maximized(mut self, maximized: bool) -> Self {
+        self.maximized = maximized;
+        self
+    }
+
+    pub fn decorations(mut self, decorations: bool) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
+        self.app_id = Some(app_id.into());
+        self
+    }
+
+    pub fn icon(mut self, icon: UiImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn theme_provider(mut self, provider: Arc<dyn ThemeProvider>) -> Self {
+        self.theme_provider = Some(provider);
+        self.follow_desktop_theme = false;
+        self
+    }
+
+    pub fn follow_desktop_theme(mut self, follow: bool) -> Self {
+        self.follow_desktop_theme = follow;
+        self
+    }
+
+    fn validate(&self) -> AppResult {
+        if !valid_size(self.size) {
+            return Err("window dimensions must be finite and positive".into());
+        }
+        if self.min_size.is_some_and(|s| !valid_size(s)) {
+            return Err("minimum window dimensions must be finite and positive".into());
+        }
+        if self.max_size.is_some_and(|s| !valid_size(s)) {
+            return Err("maximum window dimensions must be finite and positive".into());
+        }
+        if let (Some(min), Some(max)) = (self.min_size, self.max_size)
+            && (min[0] > max[0] || min[1] > max[1])
+        {
+            return Err("minimum window dimensions cannot exceed maximum dimensions".into());
+        }
+        if let Some(icon) = &self.icon {
+            window_icon(icon)?;
+        }
+        Ok(())
+    }
+}
+
+/// Thread-safe handle used by background tasks to wake the window event loop.
+#[derive(Clone, Debug)]
+pub struct WakeHandle {
+    proxy: EventLoopProxy<HostEvent>,
+}
+
+impl WakeHandle {
+    /// Wake the window event loop so [`Application::wake`] runs on the main thread.
+    ///
+    /// Returns `false` if the event loop has already terminated.
+    pub fn wake(&self) -> bool {
+        self.proxy.send_event(HostEvent::Wake).is_ok()
+    }
+}
+
+/// A native keyboard event forwarded when the retained scene did not consume it.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub pressed: bool,
+    pub repeat: bool,
+    pub modifiers: KeyModifiers,
+    pub text: Option<String>,
+}
+
+impl KeyEvent {
+    /// Construct a keyboard event, primarily useful in tests.
+    pub fn new(key: Key, pressed: bool, repeat: bool, modifiers: KeyModifiers) -> Self {
+        Self {
+            key,
+            pressed,
+            repeat,
+            modifiers,
+            text: None,
+        }
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> Self {
+        self.text = Some(text.into());
+        self
+    }
+
+    /// Returns `true` for a non-repeated key press using the platform primary
+    /// shortcut modifier (`Cmd` on macOS, `Ctrl` elsewhere) without `Shift` or `Alt`.
+    pub fn is_shortcut(&self, key: Key) -> bool {
+        self.pressed
+            && !self.repeat
+            && self.key == key
+            && self.modifiers.primary()
+            && !self.modifiers.shift
+            && !self.modifiers.alt
+    }
+}
+
+enum ContextBackend<'a> {
+    Live {
+        window: &'a Window,
+        clipboard: &'a mut clipboard::Clipboard,
+        proxy: &'a EventLoopProxy<HostEvent>,
+        title: &'a mut String,
+        close_requested: &'a mut bool,
+        redraw_requested: &'a mut bool,
+    },
+    Headless {
+        size: [f32; 2],
+        scale_factor: f64,
+        title: String,
+        close_requested: bool,
+        redraw_requested: bool,
+        resizable: bool,
+        maximized: bool,
+        minimized: bool,
+        fullscreen: bool,
+        min_size: Option<[f64; 2]>,
+        max_size: Option<[f64; 2]>,
+        clipboard: String,
+    },
+}
+
+/// Host capabilities exposed to [`Application`] callbacks.
+pub struct AppContext<'a> {
+    backend: ContextBackend<'a>,
+}
+
+impl AppContext<'static> {
+    /// Construct an isolated headless context for unit testing [`Application`] callbacks.
+    pub fn headless(size: [f32; 2], scale_factor: f64) -> Self {
+        Self {
+            backend: ContextBackend::Headless {
+                size,
+                scale_factor,
+                title: String::new(),
+                close_requested: false,
+                redraw_requested: false,
+                resizable: true,
+                maximized: false,
+                minimized: false,
+                fullscreen: false,
+                min_size: None,
+                max_size: None,
+                clipboard: String::new(),
+            },
+        }
+    }
+}
+
+impl<'a> AppContext<'a> {
+    pub fn title(&self) -> &str {
+        match &self.backend {
+            ContextBackend::Live { title, .. } => title,
+            ContextBackend::Headless { title, .. } => title,
+        }
+    }
+
+    pub fn set_title(&mut self, title: impl Into<String>) {
+        let next = title.into();
+        match &mut self.backend {
+            ContextBackend::Live { window, title, .. } => {
+                **title = next;
+                window.set_title(title);
+            }
+            ContextBackend::Headless { title, .. } => *title = next,
+        }
+    }
+
+    /// Request window closure after the current callback completes.
+    pub fn close(&mut self) {
+        match &mut self.backend {
+            ContextBackend::Live {
+                close_requested, ..
+            } => **close_requested = true,
+            ContextBackend::Headless {
+                close_requested, ..
+            } => *close_requested = true,
+        }
+    }
+
+    pub fn is_close_requested(&self) -> bool {
+        match &self.backend {
+            ContextBackend::Live {
+                close_requested, ..
+            } => **close_requested,
+            ContextBackend::Headless {
+                close_requested, ..
+            } => *close_requested,
+        }
+    }
+
+    pub fn set_resizable(&mut self, resizable: bool) {
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => window.set_resizable(resizable),
+            ContextBackend::Headless {
+                resizable: slot, ..
+            } => *slot = resizable,
+        }
+    }
+
+    pub fn set_min_size(&mut self, size: Option<[f64; 2]>) {
+        if size.is_some_and(|s| !valid_size(s)) {
+            return;
+        }
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => {
+                window.set_min_inner_size(size.map(|[w, h]| LogicalSize::new(w, h)));
+            }
+            ContextBackend::Headless { min_size, .. } => *min_size = size,
+        }
+    }
+
+    pub fn set_max_size(&mut self, size: Option<[f64; 2]>) {
+        if size.is_some_and(|s| !valid_size(s)) {
+            return;
+        }
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => {
+                window.set_max_inner_size(size.map(|[w, h]| LogicalSize::new(w, h)));
+            }
+            ContextBackend::Headless { max_size, .. } => *max_size = size,
+        }
+    }
+
+    pub fn set_maximized(&mut self, maximized: bool) {
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => window.set_maximized(maximized),
+            ContextBackend::Headless {
+                maximized: slot, ..
+            } => *slot = maximized,
+        }
+    }
+
+    pub fn is_maximized(&self) -> bool {
+        match &self.backend {
+            ContextBackend::Live { window, .. } => window.is_maximized(),
+            ContextBackend::Headless { maximized, .. } => *maximized,
+        }
+    }
+
+    pub fn set_minimized(&mut self, minimized: bool) {
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => window.set_minimized(minimized),
+            ContextBackend::Headless {
+                minimized: slot, ..
+            } => *slot = minimized,
+        }
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        match &mut self.backend {
+            ContextBackend::Live { window, .. } => window.set_fullscreen(if fullscreen {
+                Some(Fullscreen::Borderless(None))
+            } else {
+                None
+            }),
+            ContextBackend::Headless {
+                fullscreen: slot, ..
+            } => *slot = fullscreen,
+        }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        match &self.backend {
+            ContextBackend::Live { window, .. } => window.fullscreen().is_some(),
+            ContextBackend::Headless { fullscreen, .. } => *fullscreen,
+        }
+    }
+
+    pub fn set_window_icon(&mut self, icon: Option<&UiImage>) -> Result<(), String> {
+        let converted = icon.map(window_icon).transpose()?;
+        if let ContextBackend::Live { window, .. } = &mut self.backend {
+            window.set_window_icon(converted);
+        }
+        Ok(())
+    }
+
+    pub fn inner_size(&self) -> [f32; 2] {
+        match &self.backend {
+            ContextBackend::Live { window, .. } => {
+                let logical = window.inner_size().to_logical::<f32>(window.scale_factor());
+                [logical.width, logical.height]
+            }
+            ContextBackend::Headless { size, .. } => *size,
+        }
+    }
+
+    pub fn scale_factor(&self) -> f64 {
+        match &self.backend {
+            ContextBackend::Live { window, .. } => window.scale_factor(),
+            ContextBackend::Headless { scale_factor, .. } => *scale_factor,
+        }
+    }
+
+    pub fn request_redraw(&mut self) {
+        match &mut self.backend {
+            ContextBackend::Live {
+                window,
+                redraw_requested,
+                ..
+            } => {
+                **redraw_requested = true;
+                window.request_redraw();
+            }
+            ContextBackend::Headless {
+                redraw_requested, ..
+            } => *redraw_requested = true,
+        }
+    }
+
+    pub fn is_redraw_requested(&self) -> bool {
+        match &self.backend {
+            ContextBackend::Live {
+                redraw_requested, ..
+            } => **redraw_requested,
+            ContextBackend::Headless {
+                redraw_requested, ..
+            } => *redraw_requested,
+        }
+    }
+
+    /// Return a cloneable handle to wake the window event loop from worker threads.
+    /// Returns `None` in headless test contexts.
+    pub fn wake_handle(&self) -> Option<WakeHandle> {
+        match &self.backend {
+            ContextBackend::Live { proxy, .. } => Some(WakeHandle {
+                proxy: (*proxy).clone(),
+            }),
+            ContextBackend::Headless { .. } => None,
+        }
+    }
+
+    pub fn clipboard_store(&mut self, text: String) -> AppResult {
+        match &mut self.backend {
+            ContextBackend::Live { clipboard, .. } => clipboard.store(text),
+            ContextBackend::Headless { clipboard, .. } => {
+                *clipboard = text;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn clipboard_load(&mut self) -> AppResult<String> {
+        match &mut self.backend {
+            ContextBackend::Live { clipboard, .. } => clipboard.load(),
+            ContextBackend::Headless { clipboard, .. } => Ok(clipboard.clone()),
+        }
+    }
+}
+
 /// Application state and service integration stay outside the UI scene.
 pub trait Application {
-    /// Wayland application ID, normally matching the application's desktop file.
+    /// Application ID used on Wayland (`app_id`) and X11 (`WM_CLASS`).
     fn app_id(&self) -> Option<&str> {
         None
     }
-    /// Called after the common text engine is available, before the first frame.
-    fn ready(&mut self, _text: &mut dyn TextMeasurer) -> AppResult {
+    /// Called after the common text engine and window context are available, before the first frame.
+    fn ready(&mut self, _text: &mut dyn TextMeasurer, _ctx: &mut AppContext<'_>) -> AppResult {
         Ok(())
     }
     /// Called when the theme scheme is applied, including before the first frame.
@@ -41,25 +506,50 @@ pub trait Application {
         self.theme_changed(policy.scheme)
     }
     /// Rebuild theme-dependent cached content using the text engine after a live update.
-    fn refresh_theme(&mut self, _text: &mut dyn TextMeasurer) -> AppResult {
+    fn refresh_theme(
+        &mut self,
+        _text: &mut dyn TextMeasurer,
+        _ctx: &mut AppContext<'_>,
+    ) -> AppResult {
         Ok(())
     }
-    /// Called after input actions with the common text engine available.
-    fn after_action(&mut self, _text: &mut dyn TextMeasurer) -> AppResult {
+    /// Called after input actions with the common text engine and window context available.
+    fn after_action(
+        &mut self,
+        _text: &mut dyn TextMeasurer,
+        _ctx: &mut AppContext<'_>,
+    ) -> AppResult {
         Ok(())
     }
     fn scene(&mut self) -> &mut Scene;
     /// Clipboard effects are handled before delivery; cut also reports the edited value.
-    fn action(&mut self, action: Action) -> AppResult;
+    fn action(&mut self, action: Action, ctx: &mut AppContext<'_>) -> AppResult;
+    /// Called for keyboard events not consumed by the retained scene (for example `Ctrl+K`, `F5`).
+    /// Return `true` to mark the key handled and suppress follow-up `Input::Text` insertion.
+    fn key_event(&mut self, _event: &KeyEvent, _ctx: &mut AppContext<'_>) -> AppResult<bool> {
+        Ok(false)
+    }
+    /// Called when the user requests closing the window. Return `false` to cancel closure.
+    fn close_requested(&mut self, _ctx: &mut AppContext<'_>) -> AppResult<bool> {
+        Ok(true)
+    }
+    /// Called on the main thread when a [`WakeHandle::wake`] signal is processed.
+    fn wake(&mut self, _text: &mut dyn TextMeasurer, _ctx: &mut AppContext<'_>) -> AppResult {
+        Ok(())
+    }
+    /// Called when a file path is dropped onto the application window.
+    fn file_dropped(&mut self, _path: PathBuf, _ctx: &mut AppContext<'_>) -> AppResult {
+        Ok(())
+    }
     /// Recoverable platform clipboard failures do not close the application.
     fn clipboard_error(&mut self, error: &dyn Error) {
-        eprintln!("clipboard: {error}");
+        log::warn!("clipboard: {error}");
     }
 }
 
 /// Run one window following the desktop theme preference.
 pub fn run(title: &str, size: [f64; 2], app: impl Application + 'static) -> AppResult {
-    run_inner(title, size, app, None, true)
+    run_with_options(WindowOptions::new(title, size), app)
 }
 
 /// Run one window with a caller-supplied theme and optional live file updates.
@@ -73,37 +563,42 @@ pub fn run_with_theme_provider(
     app: impl Application + 'static,
     provider: Arc<dyn ThemeProvider>,
 ) -> AppResult {
-    run_inner(title, size, app, Some(provider), false)
+    run_with_options(
+        WindowOptions::new(title, size).theme_provider(provider),
+        app,
+    )
 }
 
-/// Run without changing the application’s theme.
+/// Run without changing the application's theme.
 pub fn run_unthemed(title: &str, size: [f64; 2], app: impl Application + 'static) -> AppResult {
-    run_inner(title, size, app, None, false)
+    run_with_options(
+        WindowOptions::new(title, size).follow_desktop_theme(false),
+        app,
+    )
 }
 
-fn run_inner(
-    title: &str,
-    size: [f64; 2],
+/// Run one window configured with [`WindowOptions`].
+pub fn run_with_options(
+    mut options: WindowOptions,
     mut app: impl Application + 'static,
-    provider: Option<Arc<dyn ThemeProvider>>,
-    follow_desktop: bool,
 ) -> AppResult {
-    if size.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-        return Err("window dimensions must be finite and positive".into());
-    }
-    let event_loop = EventLoop::new()?;
+    options.validate()?;
+    let event_loop = EventLoop::<HostEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    let provider = options.theme_provider.take();
+    let follow_desktop = options.follow_desktop_theme;
     if let Some(provider) = &provider {
         match provider.load() {
             Ok(selection) => match theme::apply(app.scene(), &selection) {
                 Ok(_) => app.theme_policy_changed(selection.policy)?,
                 Err(error) => {
-                    eprintln!("theme stylesheet: {error}");
+                    log::warn!("theme stylesheet: {error}");
                     theme::apply_fallback(app.scene(), &selection)?;
                     app.theme_policy_changed(selection.policy)?;
                 }
             },
-            Err(error) => eprintln!("theme provider: {error}"),
+            Err(error) => log::warn!("theme provider: {error}"),
         }
     }
     #[cfg(target_os = "linux")]
@@ -113,23 +608,26 @@ fn run_inner(
         .as_ref()
         .filter(|provider| !provider.watch_paths().is_empty())
         .and_then(|provider| {
-            match theme::Watcher::start(provider.clone(), event_loop.create_proxy()) {
+            let proxy = proxy.clone();
+            match theme::Watcher::start(provider.clone(), move || {
+                proxy.send_event(HostEvent::ThemeFile).is_ok()
+            }) {
                 Ok(watcher) => Some(watcher),
                 Err(error) => {
-                    eprintln!("theme watcher: {error}");
+                    log::warn!("theme watcher: {error}");
                     None
                 }
             }
         });
     #[cfg(target_os = "linux")]
     let desktop_watcher = if follow_desktop {
-        match theme::DesktopWatcher::start({
-            let proxy = event_loop.create_proxy();
-            move || proxy.send_event(()).is_ok()
+        let proxy = proxy.clone();
+        match theme::DesktopWatcher::start(move || {
+            proxy.send_event(HostEvent::DesktopTheme).is_ok()
         }) {
             Ok(watcher) => Some(watcher),
             Err(error) => {
-                eprintln!("desktop theme: {error}");
+                log::warn!("desktop theme: {error}");
                 None
             }
         }
@@ -146,6 +644,7 @@ fn run_inner(
         let policy = app.scene().theme_policy();
         app.theme_policy_changed(policy)?;
     }
+    let title = options.title.clone();
     let mut host = Host {
         #[cfg(target_os = "linux")]
         desktop_watcher,
@@ -153,13 +652,16 @@ fn run_inner(
         watcher,
         #[cfg(target_os = "linux")]
         theme_provider,
-        title: title.into(),
-        size,
+        proxy,
+        title,
+        options,
         app,
         gpu: None,
         modifiers: ModifiersState::empty(),
         pointer: [0.0; 2],
         composing: false,
+        close_requested: false,
+        redraw_requested: false,
         error: None,
         epoch: std::time::Instant::now(),
     };
@@ -168,6 +670,15 @@ fn run_inner(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+fn valid_size(size: [f64; 2]) -> bool {
+    size.iter().all(|v| v.is_finite() && *v > 0.0)
+}
+
+fn window_icon(image: &UiImage) -> Result<WindowIcon, String> {
+    WindowIcon::from_rgba(image.pixels().to_vec(), image.width(), image.height())
+        .map_err(|error| error.to_string())
 }
 
 struct Gpu {
@@ -194,9 +705,11 @@ impl Gpu {
             .flags
             .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
         let info = adapter.get_info();
-        eprintln!(
+        log::info!(
             "knave-app: GPU adapter {} ({:?}, {})",
-            info.name, info.backend, info.driver
+            info.name,
+            info.backend,
+            info.driver
         );
         let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))?;
         let size = window.inner_size();
@@ -365,6 +878,7 @@ fn scale_list(list: &mut knave_ui::DisplayList, scale: f32) {
                 transform, clip, ..
             } => (transform, clip),
             DisplayCommand::BeginOpacity { .. } | DisplayCommand::EndOpacity => unreachable!(),
+            _ => continue,
         };
         *transform = scaling.compose(*transform);
         *clip = clip.map(|rect| scaling.transform_rect_bounds(rect));
@@ -378,17 +892,40 @@ struct Host<A> {
     watcher: Option<theme::Watcher>,
     #[cfg(target_os = "linux")]
     theme_provider: Option<Arc<dyn ThemeProvider>>,
+    proxy: EventLoopProxy<HostEvent>,
     epoch: std::time::Instant,
     title: String,
-    size: [f64; 2],
+    options: WindowOptions,
     app: A,
     gpu: Option<Gpu>,
     modifiers: ModifiersState,
     pointer: [f32; 2],
     composing: bool,
+    close_requested: bool,
+    redraw_requested: bool,
     error: Option<Box<dyn Error>>,
 }
 impl<A: Application> Host<A> {
+    fn with_context<T>(
+        &mut self,
+        f: impl FnOnce(&mut A, &mut WgpuPainter, &mut AppContext<'_>) -> AppResult<T>,
+    ) -> AppResult<Option<T>> {
+        let Some(gpu) = &mut self.gpu else {
+            return Ok(None);
+        };
+        let mut ctx = AppContext {
+            backend: ContextBackend::Live {
+                window: &gpu.window,
+                clipboard: &mut gpu.clipboard,
+                proxy: &self.proxy,
+                title: &mut self.title,
+                close_requested: &mut self.close_requested,
+                redraw_requested: &mut self.redraw_requested,
+            },
+        };
+        f(&mut self.app, &mut gpu.painter, &mut ctx).map(Some)
+    }
+
     #[cfg(target_os = "linux")]
     fn watcher_selection(
         &mut self,
@@ -403,48 +940,42 @@ impl<A: Application> Host<A> {
     }
 
     /// Lay out the latest scene, dispatch input, and run the post-action hook.
-    fn input(&mut self, input: Input) -> AppResult {
+    fn input(&mut self, input: Input) -> AppResult<bool> {
         let Some(gpu) = &mut self.gpu else {
-            return Ok(());
+            return Ok(false);
         };
         // Hit testing must see the latest layout, including resize and action mutations.
         gpu.layout(self.app.scene());
         let result = self.app.scene().event(input);
         if let Some(action) = result.action {
             let clipboard_result = match &action {
-                Action::Copy(text) | Action::Cut { copied: text, .. } => self
-                    .gpu
-                    .as_mut()
-                    .expect("active window")
-                    .clipboard
-                    .store(text.clone())
-                    .map(|()| None),
-                Action::RequestPaste(target) => self
-                    .gpu
-                    .as_mut()
-                    .expect("active window")
-                    .clipboard
-                    .load()
-                    .map(|text| {
-                        Some(Input::PasteTo {
-                            target: *target,
-                            text,
-                        })
-                    }),
+                Action::Copy(text) | Action::Cut { copied: text, .. } => {
+                    gpu.clipboard.store(text.clone()).map(|()| None)
+                }
+                Action::RequestPaste(target) => gpu.clipboard.load().map(|text| {
+                    Some(Input::PasteTo {
+                        target: *target,
+                        text,
+                    })
+                }),
                 _ => Ok(None),
             };
             match clipboard_result {
-                Ok(Some(input)) => self.input(input)?,
+                Ok(Some(input)) => {
+                    self.input(input)?;
+                }
                 Ok(None) => {}
                 Err(error) => self.app.clipboard_error(error.as_ref()),
             }
-            self.app.action(action)?;
-            self.app
-                .after_action(&mut self.gpu.as_mut().expect("active window").painter)?;
+            self.with_context(|app, painter, ctx| {
+                app.action(action, ctx)?;
+                app.after_action(painter, ctx)
+            })?;
         }
         self.sync(true);
-        Ok(())
+        Ok(result.handled)
     }
+
     fn sync(&mut self, redraw: bool) {
         let Some(gpu) = &mut self.gpu else {
             return;
@@ -470,20 +1001,44 @@ impl<A: Application> Host<A> {
             );
         }
         let size = gpu.window.inner_size();
-        if redraw && !gpu.occluded && size.width > 0 && size.height > 0 && scene.needs_frame() {
+        if (redraw || self.redraw_requested)
+            && !gpu.occluded
+            && size.width > 0
+            && size.height > 0
+            && (self.redraw_requested || scene.needs_frame())
+        {
             gpu.window.request_redraw();
         }
     }
+
+    fn advance_scene(&mut self) -> AppResult {
+        let actions = self.app.scene().advance(self.epoch.elapsed());
+        for action in actions {
+            self.with_context(|app, painter, ctx| {
+                app.action(action, ctx)?;
+                app.after_action(painter, ctx)
+            })?;
+        }
+        Ok(())
+    }
+
     /// Apply elapsed scene actions before handling a native window event.
     fn event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) -> AppResult {
-        for action in self.app.scene().advance(self.epoch.elapsed()) {
-            self.app.action(action)?;
-            if let Some(gpu) = &mut self.gpu {
-                self.app.after_action(&mut gpu.painter)?;
-            }
+        self.advance_scene()?;
+        if self.close_requested {
+            event_loop.exit();
+            return Ok(());
         }
         match event {
-            WindowEvent::CloseRequested | WindowEvent::Destroyed => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                let allow_close = self
+                    .with_context(|app, _, ctx| app.close_requested(ctx))?
+                    .unwrap_or(true);
+                if allow_close || self.close_requested {
+                    event_loop.exit();
+                }
+            }
+            WindowEvent::Destroyed => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let Some(gpu) = &mut self.gpu {
                     gpu.resize();
@@ -492,6 +1047,7 @@ impl<A: Application> Host<A> {
                 self.sync(true);
             }
             WindowEvent::RedrawRequested => {
+                self.redraw_requested = false;
                 if let Some(gpu) = &mut self.gpu {
                     gpu.draw(self.app.scene())?;
                 }
@@ -523,12 +1079,16 @@ impl<A: Application> Host<A> {
                 self.pointer = [p.x, p.y];
                 self.input(Input::PointerMove(self.pointer))?;
             }
-            WindowEvent::CursorLeft { .. } => self.input(Input::PointerLeave)?,
+            WindowEvent::CursorLeft { .. } => {
+                self.input(Input::PointerLeave)?;
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => self.input(Input::ContextMenu(self.pointer))?,
+            } => {
+                self.input(Input::ContextMenu(self.pointer))?;
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
@@ -547,6 +1107,13 @@ impl<A: Application> Host<A> {
                     position: self.pointer,
                     delta,
                 })?;
+            }
+            WindowEvent::DroppedFile(path) => {
+                self.with_context(|app, painter, ctx| {
+                    app.file_dropped(path, ctx)?;
+                    app.after_action(painter, ctx)
+                })?;
+                self.sync(true);
             }
             WindowEvent::Ime(ime) => match ime {
                 Ime::Enabled => {}
@@ -568,18 +1135,44 @@ impl<A: Application> Host<A> {
                 is_synthetic: false,
                 ..
             } => {
-                self.input(Input::Key {
-                    key: translate_key(&event.logical_key),
+                let translated = translate_key(&event.logical_key);
+                let modifiers = KeyModifiers {
+                    shift: self.modifiers.shift_key(),
+                    control: self.modifiers.control_key(),
+                    alt: self.modifiers.alt_key(),
+                    logo: self.modifiers.super_key(),
+                };
+                let scene_handled = self.input(Input::Key {
+                    key: translated,
                     pressed: event.state.is_pressed(),
                     repeat: event.repeat,
-                    modifiers: KeyModifiers {
-                        shift: self.modifiers.shift_key(),
-                        control: self.modifiers.control_key(),
-                        alt: self.modifiers.alt_key(),
-                        logo: self.modifiers.super_key(),
-                    },
+                    modifiers,
                 })?;
-                if event.state == ElementState::Pressed
+                let mut app_handled = false;
+                if !scene_handled && !self.close_requested {
+                    let key_event = KeyEvent {
+                        key: translated,
+                        pressed: event.state.is_pressed(),
+                        repeat: event.repeat,
+                        modifiers,
+                        text: event.text.as_ref().map(|text| text.to_string()),
+                    };
+                    app_handled = self
+                        .with_context(|app, painter, ctx| {
+                            let handled = app.key_event(&key_event, ctx)?;
+                            if handled {
+                                app.after_action(painter, ctx)?;
+                            }
+                            Ok(handled)
+                        })?
+                        .unwrap_or(false);
+                    if app_handled {
+                        self.sync(true);
+                    }
+                }
+                if !app_handled
+                    && !self.close_requested
+                    && event.state == ElementState::Pressed
                     && !self.composing
                     && !self.modifiers.control_key()
                     && !self.modifiers.super_key()
@@ -593,6 +1186,9 @@ impl<A: Application> Host<A> {
             }
             _ => {}
         }
+        if self.close_requested {
+            event_loop.exit();
+        }
         Ok(())
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: Box<dyn Error>) {
@@ -600,75 +1196,88 @@ impl<A: Application> Host<A> {
         event_loop.exit();
     }
 }
-impl<A: Application> ApplicationHandler for Host<A> {
-    #[cfg(target_os = "linux")]
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
-        if let Some(watcher) = &self.desktop_watcher {
-            let scheme = *watcher.scheme.lock().unwrap();
-            if let Some(scheme) = scheme {
-                let mut policy = self.app.scene().theme_policy();
-                if policy.scheme != scheme {
-                    policy.scheme = scheme;
-                    let result = self
-                        .app
-                        .scene()
-                        .set_theme(scheme)
-                        .map_err(|error| Box::new(error) as Box<dyn Error>)
-                        .and_then(|()| self.app.theme_policy_changed(policy))
-                        .and_then(|()| {
-                            if let Some(gpu) = &mut self.gpu {
-                                self.app.refresh_theme(&mut gpu.painter)
-                            } else {
-                                Ok(())
+impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostEvent) {
+        match event {
+            #[cfg(target_os = "linux")]
+            HostEvent::DesktopTheme => {
+                if let Some(watcher) = &self.desktop_watcher {
+                    let scheme = *watcher.scheme.lock().unwrap();
+                    if let Some(scheme) = scheme {
+                        let mut policy = self.app.scene().theme_policy();
+                        if policy.scheme != scheme {
+                            policy.scheme = scheme;
+                            if let Err(error) = self.app.scene().set_theme(scheme) {
+                                self.fail(event_loop, Box::new(error));
+                                return;
                             }
-                        });
-                    if let Err(error) = result {
-                        self.fail(event_loop, error);
-                        return;
+                            if let Err(error) = self.app.theme_policy_changed(policy) {
+                                self.fail(event_loop, error);
+                                return;
+                            }
+                            if let Err(error) = self
+                                .with_context(|app, painter, ctx| app.refresh_theme(painter, ctx))
+                            {
+                                self.fail(event_loop, error);
+                                return;
+                            }
+                            self.sync(true);
+                        }
+                    }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            HostEvent::ThemeFile => {
+                if let Some(watcher) = &self.watcher {
+                    watcher
+                        .pending
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    match self.watcher_selection() {
+                        Ok(Some((policy, true))) => {
+                            if let Err(error) = self.app.theme_policy_changed(policy) {
+                                self.fail(event_loop, error);
+                                return;
+                            }
+                            if let Err(error) = self
+                                .with_context(|app, painter, ctx| app.refresh_theme(painter, ctx))
+                            {
+                                self.fail(event_loop, error);
+                                return;
+                            }
+                        }
+                        Ok(Some((_, false))) | Ok(None) => {}
+                        Err(error) => log::warn!("theme: {error}"),
                     }
                     self.sync(true);
                 }
             }
-        }
-        if let Some(watcher) = &self.watcher {
-            watcher
-                .pending
-                .store(false, std::sync::atomic::Ordering::Release);
-            match self.watcher_selection() {
-                Ok(Some((policy, true))) => {
-                    let result = self.app.theme_policy_changed(policy).and_then(|()| {
-                        if let Some(gpu) = &mut self.gpu {
-                            self.app.refresh_theme(&mut gpu.painter)
-                        } else {
-                            Ok(())
-                        }
-                    });
-                    if let Err(error) = result {
-                        self.fail(event_loop, error);
-                        return;
-                    }
+            #[cfg(not(target_os = "linux"))]
+            HostEvent::DesktopTheme | HostEvent::ThemeFile => {}
+            HostEvent::Wake => {
+                if let Err(error) = self.with_context(|app, painter, ctx| app.wake(painter, ctx)) {
+                    self.fail(event_loop, error);
+                    return;
                 }
-                Ok(Some((_, false))) | Ok(None) => {}
-                Err(error) => eprintln!("theme: {error}"),
+                self.sync(true);
             }
-            self.sync(true);
+        }
+        if self.close_requested {
+            event_loop.exit();
         }
     }
 
     /// Apply timed actions, synchronize the scene, and schedule the next wakeup.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let actions = self.app.scene().advance(self.epoch.elapsed());
-        for action in actions {
-            if let Err(error) = self.app.action(action) {
-                self.fail(event_loop, error);
-                return;
-            }
-            if let Some(gpu) = &mut self.gpu
-                && let Err(error) = self.app.after_action(&mut gpu.painter)
-            {
-                self.fail(event_loop, error);
-                return;
-            }
+        if self.gpu.is_none() {
+            return;
+        }
+        if let Err(error) = self.advance_scene() {
+            self.fail(event_loop, error);
+            return;
+        }
+        if self.close_requested {
+            event_loop.exit();
+            return;
         }
         self.sync(true);
         event_loop.set_control_flow(
@@ -686,17 +1295,32 @@ impl<A: Application> ApplicationHandler for Host<A> {
             return;
         }
         let result = (|| {
-            let attributes = Window::default_attributes()
+            let mut attributes = Window::default_attributes()
                 .with_title(&self.title)
-                .with_inner_size(LogicalSize::new(self.size[0], self.size[1]));
+                .with_inner_size(LogicalSize::new(self.options.size[0], self.options.size[1]))
+                .with_resizable(self.options.resizable)
+                .with_maximized(self.options.maximized)
+                .with_decorations(self.options.decorations);
+            if let Some([w, h]) = self.options.min_size {
+                attributes = attributes.with_min_inner_size(LogicalSize::new(w, h));
+            }
+            if let Some([w, h]) = self.options.max_size {
+                attributes = attributes.with_max_inner_size(LogicalSize::new(w, h));
+            }
+            if let Some(icon) = &self.options.icon {
+                attributes = attributes.with_window_icon(Some(window_icon(icon)?));
+            }
             #[cfg(target_os = "linux")]
             let attributes = {
                 use winit::platform::wayland::{
                     ActiveEventLoopExtWayland, WindowAttributesExtWayland,
                 };
-                if event_loop.is_wayland() {
-                    if let Some(app_id) = self.app.app_id() {
-                        attributes.with_name(app_id, "")
+                use winit::platform::x11::{ActiveEventLoopExtX11, WindowAttributesExtX11};
+                if let Some(app_id) = self.options.app_id.as_deref().or_else(|| self.app.app_id()) {
+                    if event_loop.is_wayland() {
+                        WindowAttributesExtWayland::with_name(attributes, app_id, "")
+                    } else if event_loop.is_x11() {
+                        WindowAttributesExtX11::with_name(attributes, app_id, app_id)
                     } else {
                         attributes
                     }
@@ -706,7 +1330,19 @@ impl<A: Application> ApplicationHandler for Host<A> {
             };
             let window = Arc::new(event_loop.create_window(attributes)?);
             let mut gpu = Gpu::new(window)?;
-            self.app.ready(&mut gpu.painter)?;
+            {
+                let mut ctx = AppContext {
+                    backend: ContextBackend::Live {
+                        window: &gpu.window,
+                        clipboard: &mut gpu.clipboard,
+                        proxy: &self.proxy,
+                        title: &mut self.title,
+                        close_requested: &mut self.close_requested,
+                        redraw_requested: &mut self.redraw_requested,
+                    },
+                };
+                self.app.ready(&mut gpu.painter, &mut ctx)?;
+            }
             gpu.window.request_redraw();
             self.gpu = Some(gpu);
             self.sync(true);
@@ -714,6 +1350,10 @@ impl<A: Application> ApplicationHandler for Host<A> {
         })();
         if let Err(error) = result {
             self.fail(event_loop, error);
+            return;
+        }
+        if self.close_requested {
+            event_loop.exit();
         }
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
@@ -756,22 +1396,37 @@ fn translate_key(key: &NativeKey) -> Key {
             NamedKey::ArrowDown => Key::Down,
             NamedKey::Home => Key::Home,
             NamedKey::End => Key::End,
+            NamedKey::PageUp => Key::PageUp,
+            NamedKey::PageDown => Key::PageDown,
+            NamedKey::Insert => Key::Insert,
             NamedKey::Backspace => Key::Backspace,
             NamedKey::Delete => Key::Delete,
             NamedKey::ContextMenu => Key::ContextMenu,
+            NamedKey::F1 => Key::F1,
+            NamedKey::F2 => Key::F2,
+            NamedKey::F3 => Key::F3,
+            NamedKey::F4 => Key::F4,
+            NamedKey::F5 => Key::F5,
+            NamedKey::F6 => Key::F6,
+            NamedKey::F7 => Key::F7,
+            NamedKey::F8 => Key::F8,
+            NamedKey::F9 => Key::F9,
             NamedKey::F10 => Key::F10,
+            NamedKey::F11 => Key::F11,
+            NamedKey::F12 => Key::F12,
             _ => Key::Other,
         },
-        NativeKey::Character(text) => match text.to_lowercase().as_str() {
-            " " => Key::Space,
-            "a" => Key::A,
-            "c" => Key::C,
-            "x" => Key::X,
-            "v" => Key::V,
-            "q" => Key::Q,
-            "k" => Key::K,
-            _ => Key::Other,
-        },
+        NativeKey::Character(text) => {
+            if text == " " {
+                Key::Space
+            } else {
+                let mut chars = text.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => Key::char(c),
+                    _ => Key::Other,
+                }
+            }
+        }
         _ => Key::Other,
     }
 }
@@ -791,6 +1446,7 @@ fn cursor_icon(cursor: CursorShape) -> CursorIcon {
         CursorShape::Crosshair => CursorIcon::Crosshair,
         CursorShape::Wait => CursorIcon::Wait,
         CursorShape::Progress => CursorIcon::Progress,
+        _ => CursorIcon::Default,
     }
 }
 
@@ -905,12 +1561,128 @@ mod tests {
 
     #[test]
     fn logical_keys_preserve_shifted_clipboard_shortcuts_and_space() {
-        assert_eq!(translate_key(&NativeKey::Character("C".into())), Key::C);
+        assert_eq!(
+            translate_key(&NativeKey::Character("C".into())),
+            Key::Character('c')
+        );
         assert_eq!(translate_key(&NativeKey::Character(" ".into())), Key::Space);
         assert_eq!(
             translate_key(&NativeKey::Named(NamedKey::ArrowLeft)),
             Key::Left
         );
-        assert_eq!(translate_key(&NativeKey::Character("é".into())), Key::Other);
+        assert_eq!(
+            translate_key(&NativeKey::Named(NamedKey::PageUp)),
+            Key::PageUp
+        );
+        assert_eq!(
+            translate_key(&NativeKey::Named(NamedKey::PageDown)),
+            Key::PageDown
+        );
+        assert_eq!(
+            translate_key(&NativeKey::Named(NamedKey::Insert)),
+            Key::Insert
+        );
+        assert_eq!(translate_key(&NativeKey::Named(NamedKey::F1)), Key::F1);
+        assert_eq!(translate_key(&NativeKey::Named(NamedKey::F12)), Key::F12);
+        assert_eq!(
+            translate_key(&NativeKey::Character("é".into())),
+            Key::Character('é')
+        );
+        assert_eq!(
+            translate_key(&NativeKey::Character("ab".into())),
+            Key::Other
+        );
+    }
+
+    #[test]
+    fn window_options_validate_bounds_and_invalid_dimensions() {
+        assert!(
+            WindowOptions::new("Valid", [800.0, 600.0])
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            WindowOptions::new("Bounded", [800.0, 600.0])
+                .min_size([400.0, 300.0])
+                .max_size([1600.0, 1200.0])
+                .validate()
+                .is_ok()
+        );
+        assert!(WindowOptions::new("Bad", [0.0, 600.0]).validate().is_err());
+        assert!(
+            WindowOptions::new("Bad", [f64::NAN, 600.0])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            WindowOptions::new("Bad min", [800.0, 600.0])
+                .min_size([-1.0, 100.0])
+                .validate()
+                .is_err()
+        );
+        assert!(
+            WindowOptions::new("Inverted", [800.0, 600.0])
+                .min_size([900.0, 300.0])
+                .max_size([800.0, 600.0])
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn headless_context_tracks_window_state_and_clipboard() {
+        let mut ctx = AppContext::headless([960.0, 640.0], 1.5);
+        assert_eq!(ctx.inner_size(), [960.0, 640.0]);
+        assert_eq!(ctx.scale_factor(), 1.5);
+        assert!(ctx.wake_handle().is_none());
+
+        ctx.set_title("Updated Title");
+        assert_eq!(ctx.title(), "Updated Title");
+        assert!(!ctx.is_close_requested());
+        ctx.close();
+        assert!(ctx.is_close_requested());
+        assert!(!ctx.is_redraw_requested());
+        ctx.request_redraw();
+        assert!(ctx.is_redraw_requested());
+
+        ctx.set_maximized(true);
+        assert!(ctx.is_maximized());
+        ctx.set_fullscreen(true);
+        assert!(ctx.is_fullscreen());
+
+        ctx.clipboard_store("copied".into()).unwrap();
+        assert_eq!(ctx.clipboard_load().unwrap(), "copied");
+    }
+
+    #[test]
+    fn key_event_shortcut_helper_matches_primary_modifier_only() {
+        let mut modifiers = KeyModifiers::default();
+        #[cfg(target_os = "macos")]
+        {
+            modifiers.logo = true;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            modifiers.control = true;
+        }
+        let press = KeyEvent {
+            key: Key::Character('k'),
+            pressed: true,
+            repeat: false,
+            modifiers,
+            text: None,
+        };
+        assert!(press.is_shortcut(Key::Character('k')));
+        assert!(!press.is_shortcut(Key::Character('q')));
+
+        let repeated = KeyEvent {
+            repeat: true,
+            ..press.clone()
+        };
+        assert!(!repeated.is_shortcut(Key::Character('k')));
+
+        let mut shifted = press;
+        shifted.modifiers.shift = true;
+        assert!(!shifted.is_shortcut(Key::Character('k')));
     }
 }
