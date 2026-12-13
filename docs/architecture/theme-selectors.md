@@ -79,14 +79,15 @@ owner with a descendant selector, such as `slider slider-thumb` or
 - `checkbox-indicator`, `checkbox-mark`, `switch-track`, `switch-thumb`;
 - `slider-track`, `slider-fill`, `slider-thumb`, `progress-track`,
   `progress-fill`, `spinner-dot`;
-- `text-selection`, `text-caret`, `scrollbar-thumb`;
+- `text-selection`, `text-caret`, `text-placeholder`, `scrollbar-thumb`;
 - `menu-surface`, `menu-item`, `menu-separator`, `collection-item`,
   `table-header`, `table-cell`.
 
 Parts accept `background`/`background-color`, `color`, `opacity`, border
 widths/colors and corner radii. `menu-surface`, `slider-thumb` and
-`switch-thumb` also accept `box-shadow`. Text-bearing parts (`checkbox-mark`, `menu-item`,
-`collection-item`, `table-header`, `table-cell`) also accept typography. Part
+`switch-thumb` also accept `box-shadow`. Text-bearing parts (`checkbox-mark`,
+`text-placeholder`, `menu-item`, `collection-item`, `table-header`, `table-cell`)
+also accept typography. Part
 geometry is fixed by the control: padding, margin, gap and outline are not
 supported on parts. Their text is clipped to the existing row/cell geometry.
 `checkbox-mark` also accepts CSS `content` with a quoted string or `none`
@@ -102,11 +103,12 @@ background; tooltip also supports text properties, padding, corner radii and
 
 ## Values and scope
 
-Retained elements support `width` and `height` in logical pixels, percentages,
-`auto` and `fit-content`. CSS dimensions override the element's Rust layout
-dimensions, and live changes remeasure the scene. Height percentages resolve
-against the available parent height. The root fills the viewport unless CSS
-explicitly sets its dimensions.
+Retained elements support `width`, `height`, `min-width`, `max-width`,
+`min-height`, and `max-height` in logical pixels (`width`/`height` also support
+percentages, `auto`, and `fit-content`; `max-width`/`max-height` support `none`).
+CSS dimensions override the element's Rust layout dimensions, and live changes
+remeasure the scene. Height percentages resolve against the available parent height.
+The root fills the viewport unless CSS explicitly sets its dimensions.
 
 Retained elements support color, background, opacity, padding, margin, gap,
 fonts, text alignment/wrapping, borders, corner radii, outlines and box shadows.
@@ -149,15 +151,14 @@ retain their own color. A `SceneSnapshot` is a frozen display list: recapture
 it to reflect a later theme change.
 
 Both bundled themes publish elevation tokens for application CSS:
-`--shadow-low` (resting controls and unselected navigation items),
-`--shadow-raised` (hovered controls, cards and tooltips) and `--shadow-floating`
-(menus, dialogs, command palette and toasts). Selected, pressed, ghost and
-disabled controls cast none. Other action tokens are `--on-danger`,
-`--danger-hover`, `--danger-pressed` for solid destructive buttons and
-`--nav-surface` for unselected tabs, radios, segments and chips. Secondary
-buttons use the accent tint; text inputs have no resting outline and are
-marked by their `--surface-sunken` fill. Selected collection rows
-default to `--surface-selected`.
+`--shadow-low` (currently `none` in standard profiles), `--shadow-raised` (cards
+and tooltips) and `--shadow-floating` (menus, dialogs, command palette and
+toasts). Other action tokens are `--on-danger`, `--danger-hover`,
+`--danger-pressed` for solid destructive buttons and `--nav-surface` for
+unselected tabs, radios, segments and chips. Secondary buttons use `--surface`;
+text inputs use `--surface-sunken` with a subtle `--edge-control` border;
+placeholders default to `--text-disabled`. Selected collection rows default to
+`--surface-selected`.
 
 Contrast and chroma are independent of the dark/light scheme. High contrast
 raises text, border and focus distinctions. Monochrome maps the UI chrome

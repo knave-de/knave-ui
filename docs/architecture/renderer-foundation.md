@@ -1,7 +1,5 @@
 # Renderer foundation
 
-Status: implemented on `feat/renderer-foundation`.
-
 ## Context
 
 The original painter mixed GPU setup, command preparation, primitive batching,

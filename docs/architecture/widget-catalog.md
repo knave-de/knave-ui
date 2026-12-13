@@ -45,10 +45,10 @@ when constructing one.
 
 | Area | Shared implementation |
 | --- | --- |
-| Typography/display | Text, headings, rich paragraphs, semantic links, application-provided named icons, images, badges, tooltips, separators |
+| Typography/display | Text, headings, rich paragraphs, semantic links, application-provided named icons, bundled themed Tabler icons (`TablerIcon`), SVG rasterization (`UiImage::from_svg`), images, badges, tooltips, separators, opt-in grapheme `ellipsize` |
 | Actions | Primary, secondary, ghost, destructive and icon intent; icon buttons; split-button composition; toggles; disabled/busy loading buttons |
 | Selection | Boolean and mixed checkboxes, switches, exclusive radio/segmented/chip groups, selectable rows |
-| Inputs | Grapheme-aware text editing; masked password fields; multiline editing; search clearing; numeric stepping/range checks; sliders; dropdowns; filtered editable combo boxes; RGBA color picker; required/length validation |
+| Inputs | Grapheme-aware text editing with placeholder text, undo/redo, word navigation/deletion, double/triple-click selection; masked password fields; multiline editing (`PageUp`/`PageDown`, wheel scroll); search clearing; numeric stepping/range checks; sliders; dropdowns; filtered editable combo boxes; RGBA color picker; required/length validation |
 | Layout | Row, column, grid, overlay, panel, scroll, spacing/clipping; pointer/keyboard split resizing with minimum pane sizes and cancellation; disclosures and exclusive accordions |
 | Navigation | Tabs, sidebar groups, breadcrumbs, pagination, right-click/Menu/Shift+F10 context triggers, modal searchable command palette |
 | Collections | Single-selection lists/icon grids, expandable trees, tables with column sorting and stable row identity; bounded data with visible-row painting |
@@ -125,16 +125,13 @@ visible-row painting avoids creating one retained node per data item. Font/image
 caches and renderer frame limits remain bounded. Snapshots reject oversized
 command/text payloads.
 
-This is an unreleased Rust source API change: `Widget`/`Action` gain variants,
-`Element` gains component/semantic metadata and `TextInputState` gains purpose.
-Drag and drop additionally adds `Element` source/target metadata, `DragSource`
-and `DropTarget` values, `Action::{DragBegan, DragOver, Drop}`,
-`InteractionState` fields and accessibility labels. Update exhaustive matches
-and literal construction together; prefer `..Default::default()` for
-`InteractionState`. Shell and standalone hosts adopt password hints and
+The `0.0.1` workspace API marks extensible public enums and structs
+`#[non_exhaustive]` and supplies fluent builders (`Layout::new()`, `Element`,
+`Semantics::new()`, `InteractionState::default()`, `CollectionItem::new()`).
+Shell and standalone hosts adopt password hints, `Key::Character`, and
 context-menu input. No Knave desktop payload, configuration schema or persisted
-data migration is introduced. Publish the UI revision before pinning Shell; roll
-back the coordinated revisions together.
+data migration is introduced. Publish the `0.0.1` crates before pinning consumers;
+roll back coordinated revisions together.
 
 Tests cover typed effects, disabled/hidden exclusion, group traversal, password
 privacy, multiline caret metrics, validation, split cancellation, accordion focus,

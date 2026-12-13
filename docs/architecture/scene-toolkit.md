@@ -13,12 +13,14 @@ fixed/automatic/fill lengths and rectangular clipping. The renderer implements
 `TextSpan` supports inline color and weight in wrapped paragraphs.
 
 `Scene::event` accepts ordered pointer, keyboard and text events and returns an
-optional typed action plus redraw state. Values live in the scene; applications
-translate actions into service requests. `insert`, `remove`, `set_widget`,
-`set_layout`, `set_style`, `set_enabled` and `set_visible` are explicit mutation
-boundaries. Invalid insertions leave the existing scene intact. Replacing a
-widget cancels its interaction; unrelated structural changes retain focus,
-scroll, capture and popup state by ID.
+`EventResult` containing `redraw`, an optional typed `action`, and `handled`
+(whether the scene consumed the event, letting window hosts forward unhandled
+shortcuts such as `Key::Character('k')` with the primary modifier). Values live
+in the scene; applications translate actions into service requests. `insert`,
+`remove`, `set_widget`, `set_layout`, `set_style`, `set_enabled` and
+`set_visible` are explicit mutation boundaries. Invalid insertions leave the
+existing scene intact. Replacing a widget cancels its interaction; unrelated
+structural changes retain focus, scroll, capture and popup state by ID.
 
 ## Interaction contract
 
@@ -52,12 +54,15 @@ scroll, capture and popup state by ID.
   trap focus; closing restores the opener if still eligible. Outside presses
   dismiss without activating background controls. These are scene popups,
   not separate native Wayland popup surfaces.
-- Single-line editing uses grapheme boundaries, selection, clipboard actions
-  and preedit/commit events. Glyph-derived carets interpolate within ligatures.
-  `Action::Cut { id, copied, text }` reports the clipboard payload and resulting
-  value together; consumers must copy `copied` and process `text` as a value
-  change. Empty selections do not produce a cut. Copy remains `Action::Copy`.
-  Enter and clipboard/select-all shortcuts ignore key repeat; deletion,
+- Text editing uses grapheme boundaries, selection, undo/redo history (up to
+  128 states), Unicode word navigation/deletion (`Ctrl`/`Cmd` + arrows/Backspace/Delete),
+  double-click word selection, triple-click select-all, optional placeholder text,
+  clipboard actions (`Ctrl`/`Cmd` + `A`/`C`/`X`/`V`), multiline `PageUp`/`PageDown`
+  and wheel scrolling, and preedit/commit events. Glyph-derived carets interpolate
+  within ligatures. `Action::Cut { id, copied, text }` reports the clipboard
+  payload and resulting value together; consumers must copy `copied` and process
+  `text` as a value change. Empty selections do not produce a cut. Copy remains
+  `Action::Copy`. Enter and clipboard/undo shortcuts ignore key repeat; deletion,
   navigation and ordinary text entry continue to repeat.
   Full bidirectional selection fidelity and IME preedit cursor attributes are
   not complete. Tooltips are immediate and bounded; there is no idle timer.
@@ -137,7 +142,7 @@ painted frame; dirty-region rendering is not implemented.
 
 Bounds: 2,048 elements, depth 48, 16 KiB per text value, 1,024 options per menu;
 renderer limits remain 8,192 commands, 512 KiB text per frame, 2,048 text
-renderers, 128 cached layouts/4 MiB estimated layout storage, and 64 MiB cached
+renderers, 128 cached layouts/4 MiB estimated layout storage, and 512 MiB cached
 images. Layout metrics are limited to 1,000,000 logical pixels; computed
 extents and text-measurer results are kept finite and within that range.
 Opacity groups use isolated RGBA8 targets with at most 48 nested layers and a
@@ -149,15 +154,30 @@ exceeded text/frame budgets.
 
 ## Compatibility, adoption and rollback
 
-The new toolkit is additive to the workspace-internal Rust API.
+`Layout::min_width`/`max_width`/`min_height`/`max_height` (and matching CSS
+properties) clamp box dimensions cleanly, `Layout::justify` distributes space
+along `Flow::Row` and `Flow::Column` axes (`Start`, `Center`, `End`, `SpaceBetween`),
+and `Element::spacer` provides an expanding transparent filler.
+
+`Element::ellipsize(true)` truncates overflowing text on grapheme boundaries with
+`…` across `Text`, `Toast`, `Button`, `Selectable`, `Link`, `Checkbox`,
+`MixedCheckbox`, `Toggle`, `Dropdown`, `Menu`, `ContextMenu`, `Disclosure`, and
+`Draggable`.
+
+`Scene::event` key identifiers normalize typed character keys via
+`Key::Character(char)` (`Key::char(c)`), include `PageUp`, `PageDown`, `Insert`,
+and `F1`–`F12`, and check platform primary modifiers via `KeyModifiers::primary()`.
+Collections also step by visible page height on `PageUp`/`PageDown`.
 `DisplayCommand::RichText` adds an exhaustive enum variant: renderer and host
 consumers are updated together; external Rust matches require a source update. `Element` also gains an optional
 cursor field; constructor users receive automatic defaults, while exhaustive
 struct literals must add `cursor: None`.
 `Action::Cut` is an additional exhaustive enum variant; action consumers must
 handle both the clipboard and value-change effects when adopting this revision.
-Workspace crate versions remain 0.1.0, unreleased; the source revision identifies
-the compatible combination. No desktop API, configuration schema, compositor
+Workspace crate versions are `0.0.1` (`#[non_exhaustive]` is applied to public
+extensible enums and structs ahead of `0.1.0`; use `Layout::new()`, `Element`
+builders, `Semantics::new()`, `InteractionState::default()`, and `CollectionItem::new()`
+for forward-compatible construction). No desktop API, configuration schema, compositor
 protocol or persisted data changes. Production bar/overview projections are
 not migrated by this change. Reverting the toolkit and renderer changes
 together restores the prior path without data migration.
