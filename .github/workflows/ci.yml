@@ -19,6 +19,4 @@ jobs:
       - run: cargo test --workspace --examples --locked
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
       - run: cargo build --workspace --release --locked
-      - run: cargo package -p knave-ui --locked
-      - run: cargo package -p knave-renderer --no-verify --locked
-      - run: cargo package -p knave-app --no-verify --locked
+      - run: cargo package --workspace --locked

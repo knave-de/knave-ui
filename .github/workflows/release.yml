@@ -38,36 +38,45 @@ jobs:
             exit 1
           fi
           python3 - "$version" <<'PY'
-          import json
-          import subprocess
           import sys
           import tomllib
 
           expected = sys.argv[1]
           with open("Cargo.toml", "rb") as f:
               root = tomllib.load(f)
-          ws_version = root.get("workspace", {}).get("package", {}).get("version")
+
+          ws = root.get("workspace", {})
+          ws_version = ws.get("package", {}).get("version")
           if ws_version != expected:
               raise SystemExit(
                   f"Workspace version {ws_version!r} does not match release tag version {expected!r}."
               )
 
-          meta = json.loads(
-              subprocess.check_output(
-                  ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
-                  text=True,
-              )
-          )
-          packages = {pkg["name"]: pkg for pkg in meta["packages"]}
+          ws_deps = ws.get("dependencies", {})
+          for dep_name in ("knave-ui", "knave-renderer"):
+              dep = ws_deps.get(dep_name)
+              dep_version = dep.get("version") if isinstance(dep, dict) else dep
+              if dep_version != expected:
+                  raise SystemExit(
+                      f"Workspace dependency {dep_name!r} version {dep_version!r} does not match {expected!r}."
+                  )
+
           for name in ("knave-ui", "knave-renderer", "knave-app"):
-              if name not in packages:
-                  raise SystemExit(f"Expected crate {name!r} missing from workspace metadata.")
-              pkg_version = packages[name]["version"]
-              if pkg_version != expected:
+              manifest_path = f"crates/{name}/Cargo.toml"
+              with open(manifest_path, "rb") as f:
+                  manifest = tomllib.load(f)
+              pkg = manifest.get("package", {})
+              if pkg.get("name") != name:
+                  raise SystemExit(
+                      f"Manifest {manifest_path} package.name {pkg.get('name')!r} does not match {name!r}."
+                  )
+              pkg_version = pkg.get("version")
+              if pkg_version != {"workspace": True} and pkg_version != expected:
                   raise SystemExit(
                       f"Crate {name!r} version {pkg_version!r} does not match {expected!r}."
                   )
-          print(f"Verified release version {expected} across workspace and crates.")
+
+          print(f"Verified release version {expected} across workspace, dependencies, and crates.")
           PY
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
@@ -97,10 +106,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 
       - name: Verify crate packaging
-        run: |
-          cargo package -p knave-ui --locked
-          cargo package -p knave-renderer --no-verify --locked
-          cargo package -p knave-app --no-verify --locked
+        run: cargo package --workspace --locked
 
       - name: Build widget-gallery release binary
         run: cargo build -p knave-app --example widget-gallery --release --locked

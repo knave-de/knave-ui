@@ -26,7 +26,7 @@ This repository ships three workspace crates together at the same version (`knav
 1. Create a release preparation branch from `master` (never work directly on `master`).
 2. Bump `[workspace.package].version` and internal `[workspace.dependencies]` versions (`knave-ui`, `knave-renderer`) in `Cargo.toml`.
 3. Move entries from `## [Unreleased]` in `CHANGELOG.md` into `## [X.Y.Z] - YYYY-MM-DD` and update comparison links at the bottom of `CHANGELOG.md`.
-4. Run all local checks and `cargo package -p knave-ui --locked` after committing.
+4. Run all local checks and `cargo package --workspace --locked` after committing.
 5. Open and merge the PR into `master` via squash merge.
 6. Tag `master` and push the tag:
    ```sh
