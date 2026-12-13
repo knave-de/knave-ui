@@ -2,14 +2,20 @@
 name = "knave-app"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
-license-file.workspace = true
 repository.workspace = true
-description = "Standalone window host for Knave UI applications"
+homepage.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/knave-app"
+description = "Standalone winit and wgpu window host for Knave UI applications"
+keywords = ["gui", "windowing", "winit", "wgpu", "knave"]
+categories = ["gui"]
 
 [dependencies]
 knave-ui.workspace = true
 knave-renderer.workspace = true
+log.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 winit = "0.30.13"

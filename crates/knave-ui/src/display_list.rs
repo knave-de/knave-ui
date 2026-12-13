@@ -1,6 +1,7 @@
 use crate::{Color, ImageStyle, Rect, ShapePaint, TextStyle, Transform2D, UiImage};
 
 /// One renderer-independent drawing operation in back-to-front order.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisplayCommand {
     /// Begin isolated group painting at the requested opacity.
@@ -60,11 +61,26 @@ impl Default for DisplayList {
     }
 }
 
+/// Errors returned when finishing an unbalanced [`DisplayListBuilder`].
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayListBuildError {
     UnbalancedTransforms,
     UnbalancedClips,
 }
+
+impl std::fmt::Display for DisplayListBuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnbalancedTransforms => {
+                write!(f, "display list builder has unbalanced transform pushes")
+            }
+            Self::UnbalancedClips => write!(f, "display list builder has unbalanced clip pushes"),
+        }
+    }
+}
+
+impl std::error::Error for DisplayListBuildError {}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ClipState {

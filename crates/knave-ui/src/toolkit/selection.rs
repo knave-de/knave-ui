@@ -2,6 +2,7 @@ use super::*;
 
 /// Single-selection groups use one Tab stop and wrap arrow navigation, skipping
 /// disabled/hidden items. Selection follows focus; Enter/Space also selects.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SelectionGroup {
     Tabs,

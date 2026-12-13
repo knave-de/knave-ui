@@ -13,6 +13,7 @@ pub const MAX_LAYOUT_METRIC: f32 = 1_000_000.0;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ElementId(pub u64);
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Length {
     Px(f32),
@@ -22,6 +23,7 @@ pub enum Length {
     Fill,
     Auto,
 }
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Flow {
     Row,
@@ -32,6 +34,7 @@ pub enum Flow {
     },
     Overlay,
 }
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Align {
     #[default]
@@ -39,6 +42,18 @@ pub enum Align {
     Center,
     End,
     Stretch,
+}
+
+/// Main-axis distribution of children in [`Flow::Row`] and [`Flow::Column`]
+/// containers when children do not consume all available space with [`Length::Fill`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Justify {
+    #[default]
+    Start,
+    Center,
+    End,
+    SpaceBetween,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -86,6 +101,7 @@ impl Insets {
     }
 }
 /// Controls child overflow. Scroll containers always clip to their content area.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum ClipMode {
     #[default]
@@ -98,6 +114,10 @@ pub enum ClipMode {
 pub struct Layout {
     pub width: Length,
     pub height: Length,
+    pub min_width: Option<f32>,
+    pub max_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub max_height: Option<f32>,
     pub flow: Flow,
     pub padding: f32,
     /// Overrides uniform padding when present.
@@ -108,6 +128,7 @@ pub struct Layout {
     pub clip: ClipMode,
     pub gap: f32,
     pub align: Align,
+    pub justify: Justify,
     pub offset: [f32; 2],
 }
 impl Default for Layout {
@@ -115,6 +136,10 @@ impl Default for Layout {
         Self {
             width: Length::Fill,
             height: Length::Auto,
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
             flow: Flow::Column,
             padding: 0.0,
             padding_edges: None,
@@ -123,12 +148,70 @@ impl Default for Layout {
             clip: ClipMode::Content,
             gap: 8.0,
             align: Align::Stretch,
+            justify: Justify::Start,
             offset: [0.0; 2],
         }
     }
 }
 
 impl Layout {
+    /// Construct a default layout ready for fluent builder customization.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn width(mut self, width: Length) -> Self {
+        self.width = width;
+        self
+    }
+    pub fn height(mut self, height: Length) -> Self {
+        self.height = height;
+        self
+    }
+    pub fn min_width(mut self, min_width: f32) -> Self {
+        self.min_width = Some(min_width);
+        self
+    }
+    pub fn max_width(mut self, max_width: f32) -> Self {
+        self.max_width = Some(max_width);
+        self
+    }
+    pub fn min_height(mut self, min_height: f32) -> Self {
+        self.min_height = Some(min_height);
+        self
+    }
+    pub fn max_height(mut self, max_height: f32) -> Self {
+        self.max_height = Some(max_height);
+        self
+    }
+    pub fn flow(mut self, flow: Flow) -> Self {
+        self.flow = flow;
+        self
+    }
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self.padding_edges = None;
+        self
+    }
+    pub fn clip(mut self, clip: ClipMode) -> Self {
+        self.clip = clip;
+        self
+    }
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+    pub fn justify(mut self, justify: Justify) -> Self {
+        self.justify = justify;
+        self
+    }
+    pub fn offset(mut self, offset: [f32; 2]) -> Self {
+        self.offset = offset;
+        self
+    }
     pub fn with_padding(mut self, padding: Insets) -> Self {
         self.padding_edges = Some(padding);
         self
@@ -192,6 +275,7 @@ mod layout_metric_tests {
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuItem {
     Option {
@@ -325,6 +409,7 @@ impl Slider {
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {
     Panel,
@@ -525,6 +610,7 @@ impl DropTarget {
 }
 
 /// Semantic pointer appearance; the platform host supplies the cursor image.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CursorShape {
     #[default]
@@ -545,6 +631,7 @@ pub enum CursorShape {
     Hidden,
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct Element {
     pub command_target: Option<ElementId>,
@@ -633,11 +720,11 @@ impl Element {
         element.semantics.heading_level = Some(level);
         element
     }
-    /// Create text with a subtitle identity that can be styled using `subtitle`.
     /// An inline text element for use as a direct child of a paragraph.
     pub fn span(id: u64, text: impl Into<String>) -> Self {
         Self::new(id, Widget::Text(text.into())).component(super::ComponentKind::Span)
     }
+    /// Create text with a subtitle identity that can be styled using `subtitle`.
     pub fn subtitle(id: u64, text: impl Into<String>) -> Self {
         Self::new(id, Widget::Text(text.into())).component(super::ComponentKind::Subtitle)
     }
@@ -693,12 +780,51 @@ impl Element {
         self.children = children;
         self
     }
+    /// Create an expanding transparent spacer that consumes remaining row or column space.
+    pub fn spacer(id: u64) -> Self {
+        Self::new(id, Widget::Panel)
+            .without_surface()
+            .layout(Layout::new().width(Length::Fill).height(Length::Fill))
+    }
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = style;
+        self
+    }
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.visible = visible;
+        self
+    }
+    pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+    pub fn ellipsize(mut self, ellipsize: bool) -> Self {
+        self.ellipsize = ellipsize;
+        self
+    }
+    pub fn semantics(mut self, semantics: super::Semantics) -> Self {
+        self.semantics = semantics;
+        self
+    }
+    pub fn classes<I, S>(mut self, classes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.classes.extend(classes.into_iter().map(Into::into));
+        self
+    }
     pub fn layout(mut self, layout: Layout) -> Self {
         self.layout = layout;
         self
     }
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiError {
     DuplicateId(ElementId),
@@ -718,6 +844,7 @@ impl std::fmt::Display for UiError {
 }
 impl std::error::Error for UiError {}
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InteractionState {
     pub hovered: bool,
@@ -731,6 +858,44 @@ pub struct InteractionState {
     pub dragging: bool,
     /// This element is the compatible drop target under the active pointer drag.
     pub drop_hovered: bool,
+}
+impl InteractionState {
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+    pub fn captured(mut self, captured: bool) -> Self {
+        self.captured = captured;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
+    pub fn dragging(mut self, dragging: bool) -> Self {
+        self.dragging = dragging;
+        self
+    }
+    pub fn drop_hovered(mut self, drop_hovered: bool) -> Self {
+        self.drop_hovered = drop_hovered;
+        self
+    }
 }
 
 /// Glyph-derived caret positions in logical coordinates. Byte offsets are UTF-8 boundaries.
@@ -788,6 +953,7 @@ pub trait TextMeasurer {
     ) -> TextLayout;
 }
 
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TextPurpose {
     #[default]
@@ -798,6 +964,7 @@ pub enum TextPurpose {
     Number,
 }
 
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextInputState {
     pub purpose: TextPurpose,

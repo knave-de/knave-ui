@@ -10,7 +10,14 @@ same toolkit API that application developers consume. It is not a desktop
 service and requires no running Knave session.
 
 Applications implement `Application`, retain their own `Scene`, and handle typed
-`Action`s. `run` creates one window and GPU surface. Input and layout use logical
+`Action`s along with an `&mut AppContext<'_>` providing title control, clean
+closure (`ctx.close()`), window state (resizable, min/max size, maximized,
+minimized, fullscreen, window icon), clipboard helpers, redraw requests, and
+`WakeHandle` for background threads. `run` and `run_with_options` (`WindowOptions`)
+create one window and GPU surface; `Application::close_requested` intercepts user
+close requests, `Application::key_event` handles shortcuts unconsumed by the scene,
+`Application::file_dropped` receives dropped file paths, and `Application::wake`
+runs on the main thread when a `WakeHandle` fires. Input and layout use logical
 pixels; the host scales display commands and clips to physical output pixels.
 Winit reports content-motion scroll deltas, while Scene accepts scroll offsets.
 The host negates both axes once and converts physical pixel deltas to logical
@@ -19,9 +26,11 @@ natural-scroll direction. The host must not read Knave configuration or invert
 that preference a second time. Shell receives raw Wayland offsets directly and
 does not use this winit conversion.
 
-Window decorations remain negotiated by winit: it requests compositor decorations
-when available and uses its platform client-decoration fallback otherwise. There
-is no custom Knave titlebar in the host.
+On Linux, `app_id` (from `WindowOptions::app_id` or `Application::app_id`) is
+applied to both Wayland (`app_id`) and X11 (`WM_CLASS`). Window decorations
+remain negotiated by winit: it requests compositor decorations when available and
+uses its platform client-decoration fallback otherwise (or may be disabled via
+`WindowOptions::decorations(false)`). There is no custom Knave titlebar in the host.
 
 The event loop waits when idle, renders on scene invalidation or window exposure,
 and releases window/GPU resources on suspension and exit. Application actions
@@ -39,10 +48,10 @@ still apply. These integrations need platform-specific verification.
 
 ## Compatibility and rollback
 
-This adds an unreleased 0.1.0 crate and example without changing existing toolkit,
+This adds the `0.0.1` host crate and examples without changing existing toolkit,
 renderer, Shell or desktop API contracts. It adds no user configuration,
 persistence or protocol. Consumers opt into the host; existing consumers need no
-source changes. Remove the new crate, workspace member and dependency lock entries
+source changes. Remove the crate, workspace member and dependency lock entries
 together to revert. No migration is needed.
 
 ## Verification

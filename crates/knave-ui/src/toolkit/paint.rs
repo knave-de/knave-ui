@@ -163,6 +163,7 @@ impl Scene {
     fn paint_node(&mut self, i: usize, text: &mut dyn TextMeasurer) {
         let node = &self.nodes[i];
         let e = &node.element;
+        let ellipsize = e.ellipsize;
         let b = node.bounds;
         let clip = node.clip;
         let state = self.interaction(e.id).unwrap();
@@ -495,16 +496,22 @@ impl Scene {
                     }
                     text_cmd(&mut self.list, rect, clip, mark, mark_style);
                 }
+                let label_rect = Rect::new(
+                    text_area.x + w + 8.0,
+                    text_area.y,
+                    (text_area.width - w - 8.0).max(0.0),
+                    text_area.height,
+                );
+                let label_text = if ellipsize {
+                    ellipsized_label(value, label_rect, &style.text, text)
+                } else {
+                    value.clone()
+                };
                 text_cmd(
                     &mut self.list,
-                    Rect::new(
-                        text_area.x + w + 8.0,
-                        text_area.y,
-                        (text_area.width - w - 8.0).max(0.0),
-                        text_area.height,
-                    ),
+                    label_rect,
                     clip,
-                    value.clone(),
+                    label_text,
                     style.text.clone(),
                 );
             }
@@ -589,6 +596,7 @@ impl Scene {
                 let password = edit.mode() == InputMode::Password;
                 let selection = edit.selection();
                 let value = edit.display_text();
+                let placeholder = edit.placeholder().to_owned();
                 let preedit = if password {
                     "•".repeat(edit.preedit.chars().count())
                 } else {
@@ -658,6 +666,29 @@ impl Scene {
                 } else {
                     TextWrap::None
                 };
+                if value.is_empty() && preedit.is_empty() && !placeholder.is_empty() {
+                    let mut ph_base = style.clone();
+                    ph_base.text = ts.clone();
+                    let disabled_color = self
+                        .theme_color("--text-disabled")
+                        .unwrap_or(style.text.color);
+                    ph_base.text.color = disabled_color;
+                    let ph_rect = Rect::new(text_area.x, base_y, text_area.width, height);
+                    let ph_state = part_hover_state(self, i, "text-placeholder", state, ph_rect);
+                    let ph_style = css::part_style(self, i, "text-placeholder", ph_state, ph_base)
+                        .map_or_else(
+                            || TextStyle {
+                                color: disabled_color,
+                                ..ts.clone()
+                            },
+                            |part| {
+                                let mut resolved = part.text_style();
+                                resolved.wrap = ts.wrap;
+                                resolved
+                            },
+                        );
+                    text_cmd(&mut self.list, ph_rect, text_clip, placeholder, ph_style);
+                }
                 text_cmd(
                     &mut self.list,
                     Rect::new(
@@ -808,6 +839,11 @@ impl Scene {
             _ => {}
         }
         if let Some(label) = label {
+            let label = if ellipsize {
+                ellipsized_label(&label, text_area, &style.text, text)
+            } else {
+                label
+            };
             text_cmd(&mut self.list, text_area, clip, label, style.text);
         }
         if self.inspect {
@@ -1106,11 +1142,14 @@ fn ellipsized_label(
     style: &TextStyle,
     measurer: &mut dyn TextMeasurer,
 ) -> String {
+    if value.is_empty() || bounds.width <= 0.0 || bounds.height <= 0.0 {
+        return String::new();
+    }
     let fits = |measurer: &mut dyn TextMeasurer, label: &str| {
         let [width, height] = measurer.measure(label, style, bounds.width).size;
         width <= bounds.width && height <= bounds.height
     };
-    if value.is_empty() || fits(measurer, value) {
+    if fits(measurer, value) {
         return value.to_owned();
     }
     if !fits(measurer, "…") {

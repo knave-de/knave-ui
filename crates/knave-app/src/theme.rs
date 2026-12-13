@@ -6,14 +6,22 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-#[cfg(target_os = "linux")]
-use winit::event_loop::EventLoopProxy;
 
 /// A resolved theme policy and the application stylesheet to apply to a scene.
+#[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ThemeSelection {
     pub policy: ThemePolicy,
     pub stylesheet: String,
+}
+impl ThemeSelection {
+    /// Create a resolved theme selection with a policy and optional user stylesheet.
+    pub fn new(policy: ThemePolicy, stylesheet: impl Into<String>) -> Self {
+        Self {
+            policy,
+            stylesheet: stylesheet.into(),
+        }
+    }
 }
 
 /// Supplies theme state and the files whose changes should reload that state.
@@ -56,7 +64,7 @@ pub struct Watcher {
 impl Watcher {
     pub fn start(
         provider: Arc<dyn ThemeProvider>,
-        proxy: EventLoopProxy<()>,
+        wake: impl Fn() -> bool + Send + 'static,
     ) -> Result<Self, String> {
         let pending = Arc::new(AtomicBool::new(false));
         let signal = pending.clone();
@@ -64,7 +72,7 @@ impl Watcher {
         let watcher = knave_ui::toolkit::theme_file::FileWatcher::start(
             move || paths_provider.watch_paths(),
             move || {
-                if !signal.swap(true, Ordering::AcqRel) && proxy.send_event(()).is_err() {
+                if !signal.swap(true, Ordering::AcqRel) && !wake() {
                     signal.store(false, Ordering::Release);
                 }
             },

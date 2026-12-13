@@ -1,0 +1,133 @@
+name: Nightly Release
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-release
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check for changes since nightly tag
+        id: check_changes
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head_sha="$(git rev-parse HEAD)"
+          nightly_sha="$(git ls-remote origin 'refs/tags/nightly' 'refs/tags/nightly^{}' | tail -n1 | awk '{print $1}')"
+          if [ -n "$nightly_sha" ] && [ "$head_sha" = "$nightly_sha" ]; then
+            echo "HEAD ($head_sha) already matches refs/tags/nightly; skipping nightly release."
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install software GPU and fonts
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers fonts-dejavu-core
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.check_changes.outputs.should_run == 'true'
+        with:
+          components: rustfmt, clippy
+
+      - name: Check dependency boundary
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: python3 scripts/check-dependency-boundary.py
+
+      - name: Check formatting
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: cargo test --workspace --locked
+
+      - name: Run example tests
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: cargo test --workspace --examples --locked
+
+      - name: Check documentation build
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+
+      - name: Build widget-gallery release binary
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: cargo build -p knave-app --example widget-gallery --release --locked
+
+      - name: Package nightly archive
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          stage="dist/knave-ui-nightly-linux-x86_64"
+          rm -rf dist knave-ui-nightly-linux-x86_64.tar.gz SHA256SUMS.txt
+          mkdir -p "$stage"
+          cp target/release/examples/widget-gallery "$stage/"
+          cp README.md LICENSE CHANGELOG.md "$stage/"
+          tar -C dist -czf knave-ui-nightly-linux-x86_64.tar.gz knave-ui-nightly-linux-x86_64
+          sha256sum knave-ui-nightly-linux-x86_64.tar.gz > SHA256SUMS.txt
+
+      - name: Generate nightly release notes
+        if: steps.check_changes.outputs.should_run == 'true'
+        run: |
+          set -euo pipefail
+          last_tag="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n1 || true)"
+          {
+            echo "Automated nightly GitHub pre-release from commit \`${GITHUB_SHA}\`."
+            echo ""
+            echo "Nightly builds are published to GitHub Releases only and are never published to crates.io."
+            echo ""
+            if [ -n "$last_tag" ]; then
+              commits="$(git log --no-merges --pretty=format:'- %s (%h)' "${last_tag}..HEAD" || true)"
+              echo "## Commits since ${last_tag}"
+              echo ""
+              if [ -n "$commits" ]; then
+                printf '%s\n' "$commits"
+              else
+                echo "- No new commits since ${last_tag}."
+              fi
+            else
+              echo "## Recent commits"
+              echo ""
+              git log --no-merges -n 30 --pretty=format:'- %s (%h)' HEAD
+              echo ""
+            fi
+          } > nightly-notes.md
+
+      - name: Publish nightly GitHub pre-release
+        if: steps.check_changes.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin nightly
+          gh release delete nightly --yes || true
+          short_sha="${GITHUB_SHA:0:7}"
+          gh release create nightly \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Nightly (${short_sha})" \
+            --notes-file nightly-notes.md \
+            knave-ui-nightly-linux-x86_64.tar.gz \
+            SHA256SUMS.txt

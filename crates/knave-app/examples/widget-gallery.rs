@@ -1,5 +1,5 @@
 //! Shared application widgets, behavior examples and frozen real-scene references.
-use knave_app::{AppResult, Application};
+use knave_app::{AppContext, AppResult, Application, KeyEvent};
 use knave_ui::{HeadingLevel, ShapePaint, toolkit::*};
 
 const STATUS: ElementId = ElementId(2);
@@ -70,7 +70,7 @@ fn elevation() -> Element {
         vec![
             text(
                 780_002,
-                "Themes define --shadow-low, --shadow-raised and --shadow-floating. Controls rest low and lift on hover; cards are raised; menus, dialogs and toasts float.",
+                "Themes define --shadow-low, --shadow-raised and --shadow-floating elevation tokens for surfaces, tooltips and floating overlays.",
             ),
             grid(
                 780_003,
@@ -381,10 +381,14 @@ fn core() -> Result<Vec<Element>, UiError> {
                 ),
                 Element::new(
                     174,
-                    Widget::TextInput(TextEdit::new("")?.with_validation(TextValidation {
-                        required: true,
-                        max_graphemes: Some(20),
-                    })),
+                    Widget::TextInput(
+                        TextEdit::new("")?
+                            .with_placeholder("Required · max 20 chars")?
+                            .with_validation(TextValidation {
+                                required: true,
+                                max_graphemes: Some(20),
+                            }),
+                    ),
                 ),
                 Element::combo_box(196, "", choices())?,
                 Element::color_picker(
@@ -1067,7 +1071,11 @@ impl Application for Gallery {
     }
 
     /// Build the expensive state fixtures on the first action after their page is selected.
-    fn after_action(&mut self, text: &mut dyn TextMeasurer) -> AppResult {
+    fn after_action(
+        &mut self,
+        text: &mut dyn TextMeasurer,
+        _ctx: &mut AppContext<'_>,
+    ) -> AppResult {
         if !self.fixtures_requested {
             return Ok(());
         }
@@ -1240,10 +1248,14 @@ impl Application for Gallery {
     }
 
     /// Rebuild requested fixture previews after a theme stylesheet refresh.
-    fn refresh_theme(&mut self, text: &mut dyn TextMeasurer) -> AppResult {
+    fn refresh_theme(
+        &mut self,
+        text: &mut dyn TextMeasurer,
+        ctx: &mut AppContext<'_>,
+    ) -> AppResult {
         if self.fixtures_requested {
             self.fixtures_ready = false;
-            self.after_action(text)?;
+            self.after_action(text, ctx)?;
         }
         Ok(())
     }
@@ -1251,7 +1263,18 @@ impl Application for Gallery {
     fn scene(&mut self) -> &mut Scene {
         &mut self.scene
     }
-    fn action(&mut self, action: Action) -> AppResult {
+    fn key_event(&mut self, event: &KeyEvent, ctx: &mut AppContext<'_>) -> AppResult<bool> {
+        if event.is_shortcut(Key::Character('k')) {
+            self.palette.open(&mut self.scene)?;
+            return Ok(true);
+        }
+        if event.is_shortcut(Key::Character('q')) {
+            ctx.close();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn action(&mut self, action: Action, ctx: &mut AppContext<'_>) -> AppResult {
         let edited = match &action {
             Action::TextChanged(id, _) | Action::Submitted(id, _) => Some(*id),
             _ => None,
@@ -1298,7 +1321,9 @@ impl Application for Gallery {
             }
             Action::Activated(ElementId(3407)) => self.palette.open(&mut self.scene)?,
             Action::Selected(ElementId(4), id) if (NAV..NAV + PAGES.len() as u64).contains(&id) => {
-                self.select_page((id - NAV) as usize)?
+                let page = (id - NAV) as usize;
+                self.select_page(page)?;
+                ctx.set_title(format!("Knave UI · {} · Component catalog", PAGES[page].1));
             }
             Action::Activated(ElementId(4506)) => {
                 self.scene.set_widget(
@@ -1496,15 +1521,18 @@ mod tests {
     #[test]
     fn modal_fixture_traps_focus_and_restores_its_opener() {
         let mut app = app();
+        let mut ctx = AppContext::headless([960.0, 840.0], 1.0);
         app.select_page(3).unwrap();
         app.scene.set_focus(Some(ElementId(27))).unwrap();
-        app.action(Action::Activated(ElementId(27))).unwrap();
+        app.action(Action::Activated(ElementId(27)), &mut ctx)
+            .unwrap();
         assert_eq!(app.scene.focus(), Some(ElementId(33)));
         tab(&mut app.scene);
         assert_eq!(app.scene.focus(), Some(ElementId(35)));
         tab(&mut app.scene);
         assert_eq!(app.scene.focus(), Some(ElementId(33)));
-        app.action(Action::Activated(ElementId(33))).unwrap();
+        app.action(Action::Activated(ElementId(33)), &mut ctx)
+            .unwrap();
         assert_eq!(app.scene.focus(), Some(ElementId(27)));
     }
     #[test]
@@ -1523,8 +1551,9 @@ mod tests {
             knave_renderer::WgpuPainter::new(&device, &queue, wgpu::TextureFormat::Rgba8UnormSrgb)
                 .unwrap();
         let mut app = app();
+        let mut ctx = AppContext::headless([960.0, 840.0], 1.0);
         app.select_page(4).unwrap();
-        app.after_action(&mut painter).unwrap();
+        app.after_action(&mut painter, &mut ctx).unwrap();
         app.select_page(0).unwrap();
         app.scene.set_focus(Some(ElementId(NAV + 5))).unwrap();
         tab(&mut app.scene);
@@ -1543,7 +1572,7 @@ mod tests {
                 .count(),
             140
         );
-        app.ready(&mut painter).unwrap();
+        app.ready(&mut painter, &mut ctx).unwrap();
         assert!(matches!(
             app.scene.widget(ElementId(50_002)),
             Some(Widget::SceneSnapshot(_))
@@ -1552,13 +1581,17 @@ mod tests {
     #[test]
     fn drag_and_drop_updates_the_demo_target() {
         let mut app = app();
+        let mut ctx = AppContext::headless([960.0, 840.0], 1.0);
         app.select_page(1).unwrap();
-        app.action(Action::Drop {
-            source: ElementId(7904),
-            payload: 1,
-            target: Some(ElementId(7910)),
-            position: [0.0, 0.0],
-        })
+        app.action(
+            Action::Drop {
+                source: ElementId(7904),
+                payload: 1,
+                target: Some(ElementId(7910)),
+                position: [0.0, 0.0],
+            },
+            &mut ctx,
+        )
         .unwrap();
         assert!(matches!(
             app.scene.widget(ElementId(7912)),
@@ -1568,12 +1601,15 @@ mod tests {
             app.scene.widget(STATUS),
             Some(Widget::Text(label)) if label.contains("Inbox")
         ));
-        app.action(Action::Drop {
-            source: ElementId(7905),
-            payload: 2,
-            target: None,
-            position: [0.0, 0.0],
-        })
+        app.action(
+            Action::Drop {
+                source: ElementId(7905),
+                payload: 2,
+                target: None,
+                position: [0.0, 0.0],
+            },
+            &mut ctx,
+        )
         .unwrap();
         assert!(matches!(
             app.scene.widget(STATUS),
@@ -1584,15 +1620,43 @@ mod tests {
     #[test]
     fn password_values_never_reach_gallery_status_text() {
         let mut app = app();
+        let mut ctx = AppContext::headless([960.0, 840.0], 1.0);
         for action in [
             Action::TextChanged(ElementId(170), "private value".into()),
             Action::Submitted(ElementId(170), "private value".into()),
         ] {
-            app.action(action).unwrap();
+            app.action(action, &mut ctx).unwrap();
             assert!(
                 matches!(app.scene.widget(STATUS), Some(Widget::Text(label)) if label == "Password field updated")
             );
         }
+    }
+
+    #[test]
+    fn shortcuts_open_command_palette_close_window_and_update_title() {
+        let mut app = app();
+        let mut ctx = AppContext::headless([960.0, 840.0], 1.0);
+        let mut modifiers = KeyModifiers::default();
+        #[cfg(target_os = "macos")]
+        {
+            modifiers.logo = true;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            modifiers.control = true;
+        }
+        let open_palette = KeyEvent::new(Key::Character('k'), true, false, modifiers);
+        assert!(app.key_event(&open_palette, &mut ctx).unwrap());
+        assert_eq!(app.scene.focus(), Some(ElementId(app.palette.ids.query)));
+        app.scene.close_popup();
+
+        app.action(Action::Selected(ElementId(4), NAV + 2), &mut ctx)
+            .unwrap();
+        assert!(ctx.title().contains("Navigation"));
+
+        let quit = KeyEvent::new(Key::Character('q'), true, false, modifiers);
+        assert!(app.key_event(&quit, &mut ctx).unwrap());
+        assert!(ctx.is_close_requested());
     }
 
     #[test]
@@ -1612,12 +1676,13 @@ mod tests {
         let size = (960u32, 2600u32);
         for scheme in [Theme::Dark, Theme::Light] {
             let mut app = app();
+            let mut ctx = AppContext::headless([size.0 as f32, size.1 as f32], 1.0);
             app.theme_policy.scheme = scheme;
             app.apply_policy_preview().unwrap();
-            app.ready(&mut painter).unwrap();
+            app.ready(&mut painter, &mut ctx).unwrap();
             for page in 0..PAGES.len() {
                 app.select_page(page).unwrap();
-                app.after_action(&mut painter).unwrap();
+                app.after_action(&mut painter, &mut ctx).unwrap();
                 app.scene.set_focus(None).unwrap();
                 let list = app
                     .scene

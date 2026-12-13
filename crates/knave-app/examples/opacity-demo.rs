@@ -1,5 +1,5 @@
 //! Demonstrates CSS opacity in Knave UI's retained scene toolkit.
-use knave_app::{AppResult, Application};
+use knave_app::{AppContext, AppResult, Application};
 use knave_ui::{HeadingLevel, toolkit::*};
 
 struct OpacityDemo {
@@ -83,7 +83,7 @@ impl Application for OpacityDemo {
         &mut self.scene
     }
 
-    fn action(&mut self, _action: Action) -> AppResult {
+    fn action(&mut self, _action: Action, _ctx: &mut AppContext<'_>) -> AppResult {
         Ok(())
     }
 }

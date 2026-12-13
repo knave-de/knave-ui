@@ -2,6 +2,7 @@ use super::*;
 use crate::UiImage;
 
 /// Stable semantic identities for composed elements and text roles in CSS.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ComponentKind {
     Span,
@@ -22,6 +23,7 @@ pub enum ComponentKind {
 }
 
 /// Appearance intent for the future theme layer; constructors do not set paint.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ButtonVariant {
     Primary,

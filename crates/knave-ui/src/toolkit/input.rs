@@ -7,6 +7,26 @@ pub struct KeyModifiers {
     pub alt: bool,
     pub logo: bool,
 }
+impl KeyModifiers {
+    /// Returns `true` when no modifier keys are held.
+    pub fn is_empty(self) -> bool {
+        !self.shift && !self.control && !self.alt && !self.logo
+    }
+
+    /// Returns `true` when the platform's primary shortcut modifier is held
+    /// (`logo` on macOS, `control` on Linux and other platforms).
+    pub fn primary(self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.logo
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.control
+        }
+    }
+}
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Key {
     Tab,
@@ -19,18 +39,34 @@ pub enum Key {
     Down,
     Home,
     End,
+    PageUp,
+    PageDown,
+    Insert,
     Backspace,
     Delete,
-    A,
-    C,
-    X,
-    V,
-    Q,
-    K,
+    Character(char),
     ContextMenu,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
     F10,
+    F11,
+    F12,
     Other,
 }
+impl Key {
+    /// Construct a normalized lowercase [`Key::Character`] variant.
+    pub fn char(c: char) -> Self {
+        Self::Character(c.to_lowercase().next().unwrap_or(c))
+    }
+}
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
     PointerMove([f32; 2]),
@@ -64,6 +100,7 @@ pub enum Input {
     FocusLost,
     Cancel,
 }
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Activated(ElementId),
@@ -116,10 +153,13 @@ pub enum Action {
     },
     RequestPaste(ElementId),
 }
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventResult {
     pub redraw: bool,
     pub action: Option<Action>,
+    /// Whether the scene consumed the input event rather than leaving it unhandled.
+    pub handled: bool,
 }
 
 impl Scene {
@@ -173,20 +213,17 @@ impl Scene {
             self.focus_visible = visible;
             self.paint_dirty = true;
         }
-        let action = match input {
-            Input::ContextMenu(p) => {
-                self.context_at(p);
-                None
-            }
-            Input::PointerMove(p) => self.motion(p),
-            Input::PointerDown(p) => self.press(p),
-            Input::PointerUp(p) => self.release(p),
+        let (action, handled) = match input {
+            Input::ContextMenu(p) => (None, self.context_at(p)),
+            Input::PointerMove(p) => (self.motion(p), true),
+            Input::PointerDown(p) => (self.press(p), true),
+            Input::PointerUp(p) => (self.release(p), true),
             Input::PointerLeave => {
                 self.pointer_inside = false;
                 if self.hover.take().is_some() {
                     self.paint_dirty = true;
                 }
-                None
+                (None, true)
             }
             Input::Scroll { position, delta } => {
                 self.scroll_at(position, if delta[1] != 0.0 { delta[1] } else { delta[0] })
@@ -199,32 +236,38 @@ impl Scene {
             } => self.key(key, pressed, repeat, modifiers),
             Input::Text(text) | Input::Paste(text) => {
                 if self.surface_focused {
-                    self.insert_text(&text)
+                    let action = self.insert_text(&text);
+                    let handled = action.is_some();
+                    (action, handled)
                 } else {
-                    None
+                    (None, false)
                 }
             }
             Input::PasteTo { target, text } => {
                 if self.surface_focused && self.focus == Some(target) {
-                    self.insert_text(&text)
+                    let action = self.insert_text(&text);
+                    let handled = action.is_some();
+                    (action, handled)
                 } else {
-                    None
+                    (None, false)
                 }
             }
             Input::Preedit(text) => {
+                let mut handled = false;
                 if let Some(id) = self.focus
                     && let Widget::TextInput(edit) | Widget::ComboBox { edit, .. } =
                         &mut self.nodes[self.indices[&id]].element.widget
                     && edit.set_preedit(&text).is_ok()
                 {
                     self.paint_dirty = true;
+                    handled = true;
                 }
-                None
+                (None, handled)
             }
             Input::FocusGained => {
                 self.surface_focused = true;
                 self.paint_dirty = true;
-                None
+                (None, true)
             }
             Input::Ime {
                 delete,
@@ -250,12 +293,12 @@ impl Scene {
                     self.paint_dirty = true;
                     if changed {
                         self.invalidate_layout();
-                        Some(Action::TextChanged(id, value))
+                        (Some(Action::TextChanged(id, value)), true)
                     } else {
-                        None
+                        (None, true)
                     }
                 } else {
-                    None
+                    (None, false)
                 }
             }
             event @ (Input::FocusLost | Input::Cancel) => {
@@ -273,8 +316,9 @@ impl Scene {
                 self.key_pressed = None;
                 self.menu = None;
                 self.hover = None;
+                self.last_click = None;
                 self.paint_dirty = true;
-                cancelled.map(Action::Cancelled)
+                (cancelled.map(Action::Cancelled), true)
             }
         };
         let action = action
@@ -298,6 +342,7 @@ impl Scene {
         EventResult {
             redraw: self.needs_frame(),
             action,
+            handled,
         }
     }
     pub(super) fn top_node(&self, p: [f32; 2]) -> Option<usize> {
@@ -428,6 +473,16 @@ impl Scene {
                 })
             }
             Widget::TextInput(_) | Widget::ComboBox { .. } => {
+                let keep_multi_click =
+                    self.last_click
+                        .is_some_and(|(click_id, click_p, _, count)| {
+                            click_id == capture.id
+                                && count > 1
+                                && (p[0] - click_p[0]).hypot(p[1] - click_p[1]) < 4.0
+                        });
+                if keep_multi_click {
+                    return None;
+                }
                 let layout = self.effective_layout(i);
                 let x = p[0] - control_content(self.nodes[i].bounds, layout).x
                     + self.nodes[i].text_offset;
@@ -522,6 +577,20 @@ impl Scene {
                 self.move_slider(id, p, capture.offset[0])
             }
             Widget::TextInput(_) | Widget::ComboBox { .. } => {
+                let now = self.clock;
+                let count = match self.last_click {
+                    Some((prev_id, prev_p, prev_t, prev_count))
+                        if prev_id == id
+                            && now > prev_t
+                            && now.saturating_sub(prev_t)
+                                <= std::time::Duration::from_millis(400)
+                            && (p[0] - prev_p[0]).hypot(p[1] - prev_p[1]) <= 6.0 =>
+                    {
+                        (prev_count % 3) + 1
+                    }
+                    _ => 1,
+                };
+                self.last_click = Some((id, p, now, count));
                 let layout = self.effective_layout(i);
                 let byte = self.nodes[i].text.hit_at(
                     p[0] - control_content(self.nodes[i].bounds, layout).x
@@ -531,11 +600,18 @@ impl Scene {
                 if let Widget::TextInput(edit) | Widget::ComboBox { edit, .. } =
                     &mut self.nodes[i].element.widget
                 {
-                    edit.place(byte, false);
+                    match count {
+                        2 => edit.select_word_at(byte),
+                        3 => edit.select_all(),
+                        _ => edit.place(byte, false),
+                    }
                 }
                 None
             }
-            _ => None,
+            _ => {
+                self.last_click = None;
+                None
+            }
         };
         self.capture = Some(capture);
         self.paint_dirty = true;
@@ -683,9 +759,9 @@ impl Scene {
         }
         None
     }
-    fn scroll_at(&mut self, p: [f32; 2], delta: f32) -> Option<Action> {
+    fn scroll_at(&mut self, p: [f32; 2], delta: f32) -> (Option<Action>, bool) {
         if !delta.is_finite() {
-            return None;
+            return (None, false);
         }
         if let Some(menu) = &self.menu
             && contains(menu.bounds, p)
@@ -697,10 +773,10 @@ impl Scene {
                 m.scroll = next;
                 self.paint_dirty = true;
             }
-            return None;
+            return (None, true);
         }
         if self.menu.is_some() || self.capture.is_some() {
-            return None;
+            return (None, true);
         }
         if let Some(id) = self.hit_test(p) {
             let i = self.indices[&id];
@@ -710,9 +786,9 @@ impl Scene {
             {
                 if changed {
                     self.paint_dirty = true;
-                    return Some(Action::ValueCommitted(id, slider.value()));
+                    return (Some(Action::ValueCommitted(id, slider.value())), true);
                 }
-                return None; // An opted-in slider owns scrolling even at an endpoint.
+                return (None, true); // An opted-in slider owns scrolling even at an endpoint.
             }
         }
         let mut current = self.top_node(p);
@@ -721,18 +797,30 @@ impl Scene {
                 current = self.nodes[i].parent;
                 continue;
             }
+            let layout = self.effective_layout(i);
             let n = &mut self.nodes[i];
+            if matches!(&n.element.widget, Widget::TextInput(edit) if edit.mode() == InputMode::Multiline)
+            {
+                let area_h = label_content(n.bounds, layout).height;
+                let max_scroll = (n.text.size[1] - area_h).max(0.0);
+                let next = (n.text_scroll_y + delta).clamp(0.0, max_scroll);
+                if next != n.text_scroll_y {
+                    n.text_scroll_y = next;
+                    self.paint_dirty = true;
+                    return (None, true);
+                }
+            }
             if matches!(n.element.widget, Widget::Scroll | Widget::Collection(_)) {
                 let next = (n.scroll + delta).clamp(0.0, n.scroll_max);
                 if next != n.scroll {
                     n.scroll = next;
                     self.invalidate_positions();
-                    return None;
+                    return (None, true);
                 }
             }
             current = self.nodes[i].parent;
         }
-        None
+        (None, false)
     }
 
     pub(super) fn cancel_capture(&mut self) -> Option<ElementId> {
@@ -759,12 +847,14 @@ impl Scene {
         pressed: bool,
         repeat: bool,
         modifiers: KeyModifiers,
-    ) -> Option<Action> {
+    ) -> (Option<Action>, bool) {
         if repeat
             && (matches!(key, Key::Enter | Key::Space)
-                || (modifiers.control && matches!(key, Key::A | Key::C | Key::X | Key::V)))
+                || (modifiers.primary()
+                    && !modifiers.alt
+                    && matches!(key, Key::Character('a' | 'c' | 'x' | 'v' | 'z' | 'y'))))
         {
-            return None;
+            return (None, self.focus.is_some() || self.menu.is_some());
         }
         if !pressed {
             if matches!(key, Key::Space | Key::Enter)
@@ -772,21 +862,23 @@ impl Scene {
             {
                 self.paint_dirty = true;
                 if self.focus == Some(id) {
-                    return self.activate(id);
+                    return (self.activate(id), true);
                 }
+                return (None, true);
             }
-            return None;
+            return (None, false);
         }
         if key == Key::ContextMenu || (key == Key::F10 && modifiers.shift) {
             if let Some(id) = self.focus {
                 let b = self.nodes[self.indices[&id]].bounds;
-                let _ = self.open_context_menu(id, [b.x, b.y + b.height]);
+                let opened = self.open_context_menu(id, [b.x, b.y + b.height]).is_ok();
+                return (None, opened);
             }
-            return None;
+            return (None, false);
         }
         if key == Key::Escape {
             if repeat {
-                return None;
+                return (None, false);
             }
             let drag_capture = self.drag.is_some()
                 || self.capture.is_some_and(|capture| {
@@ -795,7 +887,7 @@ impl Scene {
                         .is_some_and(|i| self.nodes[*i].element.drag_source.is_some())
                 });
             if drag_capture && let Some(id) = self.cancel_capture() {
-                return Some(Action::Cancelled(id));
+                return (Some(Action::Cancelled(id)), true);
             }
             if let Some(id) = self.focus
                 && let Widget::TextInput(edit) | Widget::ComboBox { edit, .. } =
@@ -806,26 +898,29 @@ impl Scene {
                 edit.select_all();
                 edit.insert("");
                 self.invalidate_layout();
-                return Some(Action::TextChanged(id, String::new()));
+                return (Some(Action::TextChanged(id, String::new())), true);
             }
             if let Some(id) = self.cancel_capture() {
-                return Some(Action::Cancelled(id));
+                return (Some(Action::Cancelled(id)), true);
             }
             if self.menu.take().is_some() {
                 self.paint_dirty = true;
-                return None;
+                return (None, true);
             }
-            return self.close_popup().map(Action::PopupClosed);
+            return match self.close_popup() {
+                Some(id) => (Some(Action::PopupClosed(id)), true),
+                None => (None, false),
+            };
         }
         if self.menu.is_some() {
             if matches!(key, Key::Up | Key::Down | Key::Home | Key::End) {
                 self.navigate_menu(key);
-                return None;
+                return (None, true);
             }
             if key == Key::Enter
                 && let Some(index) = self.menu.as_ref().and_then(|m| m.highlighted)
             {
-                return self.choose_menu(index);
+                return (self.choose_menu(index), true);
             }
             let editable = self.menu.as_ref().is_some_and(|m| {
                 matches!(
@@ -836,10 +931,10 @@ impl Scene {
             if key == Key::Tab {
                 self.menu = None;
             } else if !editable {
-                return None;
+                return (None, !modifiers.primary());
             }
         }
-        if key == Key::Tab {
+        if key == Key::Tab && !modifiers.control && !modifiers.alt && !modifiers.logo {
             self.key_pressed = None;
             let candidates = self.focus_candidates(None);
             if !candidates.is_empty() {
@@ -855,16 +950,19 @@ impl Scene {
                 self.focus = Some(candidates[next]);
                 self.reveal_focus();
                 self.paint_dirty = true;
+                return (None, true);
             }
-            return None;
+            return (None, false);
         }
-        let id = self.focus?;
+        let Some(id) = self.focus else {
+            return (None, false);
+        };
         let i = self.indices[&id];
         if !self.eligible(i) {
-            return None;
+            return (None, false);
         }
         if let Some(action) = self.pagination_key(i, key) {
-            return action;
+            return (action, true);
         }
         if key == Key::Down
             && let Some(target) = self.nodes[i].element.command_target
@@ -872,16 +970,16 @@ impl Scene {
             if self.set_focus(Some(target)).is_ok() {
                 self.paint_dirty = true;
             }
-            return None;
+            return (None, true);
         }
         if let Some(action) = self.collection_key(i, key, modifiers) {
-            return action;
+            return (action, true);
         }
         if let Some(action) = self.group_key(i, key) {
-            return action;
+            return (action, true);
         }
         if matches!(key, Key::Down | Key::Up) && self.open_combo(i) {
-            return None;
+            return (None, true);
         }
         if matches!(
             self.nodes[i].element.widget,
@@ -906,19 +1004,28 @@ impl Scene {
                 let value = slider.value();
                 self.layout_dirty = true;
                 self.paint_dirty = true;
-                return Some(Action::ValueCommitted(id, value));
+                return (Some(Action::ValueCommitted(id, value)), true);
             }
             if handled {
-                return None;
+                return (None, true);
             }
         }
-        if matches!(key, Key::Space | Key::Enter) && !repeat {
+        if matches!(key, Key::Space | Key::Enter)
+            && !repeat
+            && !modifiers.primary()
+            && !modifiers.alt
+        {
             self.key_pressed = Some(id);
             self.paint_dirty = true;
-        } else if matches!(key, Key::Left | Key::Right | Key::Up | Key::Down) {
+            return (None, true);
+        } else if matches!(key, Key::Left | Key::Right | Key::Up | Key::Down)
+            && !modifiers.primary()
+            && !modifiers.alt
+        {
             self.directional_focus(key);
+            return (None, true);
         }
-        None
+        (None, false)
     }
     fn directional_focus(&mut self, key: Key) {
         let Some(id) = self.focus else {
@@ -1041,33 +1148,60 @@ impl Scene {
         }
         None
     }
-    fn edit_key(&mut self, id: ElementId, key: Key, m: KeyModifiers) -> Option<Action> {
+    fn edit_key(&mut self, id: ElementId, key: Key, m: KeyModifiers) -> (Option<Action>, bool) {
         let i = self.indices[&id];
         let metrics = self.nodes[i].text.clone();
+        let page_area = label_content(self.nodes[i].bounds, self.effective_layout(i));
+        let line_height = self
+            .computed_style(id)
+            .map_or(self.nodes[i].element.style.text.line_height, |s| {
+                s.style.text.line_height
+            });
         let (Widget::TextInput(edit) | Widget::ComboBox { edit, .. }) =
             &mut self.nodes[i].element.widget
         else {
-            return None;
+            return (None, false);
         };
         let mut changed = false;
+        let mut handled = true;
+        let primary = m.primary() && !m.alt;
         let action = match key {
-            Key::A if m.control => {
+            Key::Character('a') if primary => {
                 edit.select_all();
                 None
             }
-            Key::C if m.control && edit.mode() != InputMode::Password => {
-                Some(Action::Copy(edit.selected_text().to_owned()))
+            Key::Character('c') if primary => (edit.mode() != InputMode::Password)
+                .then(|| Action::Copy(edit.selected_text().to_owned())),
+            Key::Character('x') if primary => {
+                if edit.mode() == InputMode::Password {
+                    None
+                } else {
+                    let copied = edit.selected_text().to_owned();
+                    changed = edit.insert("");
+                    changed.then(|| Action::Cut {
+                        id,
+                        copied,
+                        text: edit.text().to_owned(),
+                    })
+                }
             }
-            Key::X if m.control && edit.mode() != InputMode::Password => {
-                let copied = edit.selected_text().to_owned();
-                changed = edit.insert("");
-                changed.then(|| Action::Cut {
-                    id,
-                    copied,
-                    text: edit.text().to_owned(),
-                })
+            Key::Character('v') if primary => Some(Action::RequestPaste(id)),
+            Key::Character('z') if primary && !m.shift => {
+                changed = edit.undo();
+                None
             }
-            Key::V if m.control => Some(Action::RequestPaste(id)),
+            Key::Character('z') if primary && m.shift => {
+                changed = edit.redo();
+                None
+            }
+            Key::Character('y') if primary && !m.shift => {
+                changed = edit.redo();
+                None
+            }
+            Key::Left | Key::Right if primary => {
+                edit.move_word(key == Key::Right, m.shift);
+                None
+            }
             Key::Left => {
                 edit.move_cursor(false, m.shift);
                 None
@@ -1077,7 +1211,7 @@ impl Scene {
                 None
             }
             Key::Home => {
-                let target = if edit.mode() == InputMode::Multiline && !m.control {
+                let target = if edit.mode() == InputMode::Multiline && !primary {
                     metrics
                         .caret(edit.cursor())
                         .and_then(|caret| {
@@ -1096,7 +1230,7 @@ impl Scene {
                 None
             }
             Key::End => {
-                let target = if edit.mode() == InputMode::Multiline && !m.control {
+                let target = if edit.mode() == InputMode::Multiline && !primary {
                     metrics
                         .caret(edit.cursor())
                         .and_then(|caret| {
@@ -1112,6 +1246,10 @@ impl Scene {
                     edit.text().len()
                 };
                 edit.place(target, m.shift);
+                None
+            }
+            Key::Backspace | Key::Delete if primary => {
+                changed = edit.delete_word(key == Key::Delete);
                 None
             }
             Key::Backspace => {
@@ -1138,7 +1276,15 @@ impl Scene {
                 }
                 None
             }
-            Key::Enter if edit.mode() == InputMode::Multiline && !m.control => {
+            Key::PageUp | Key::PageDown if edit.mode() == InputMode::Multiline => {
+                let step = (page_area.height - line_height).max(line_height);
+                if let Some(caret) = metrics.caret(edit.cursor()) {
+                    let y = caret.y + if key == Key::PageUp { -step } else { step };
+                    edit.place(metrics.hit_at(caret.x, y + caret.height * 0.5), m.shift);
+                }
+                None
+            }
+            Key::Enter if edit.mode() == InputMode::Multiline && !primary => {
                 changed = edit.insert("\n");
                 None
             }
@@ -1146,14 +1292,24 @@ impl Scene {
                 Some(message) => Some(Action::ValidationFailed(id, message.into())),
                 None => Some(Action::Submitted(id, edit.text().to_owned())),
             },
-            _ => None,
+            Key::Space | Key::Character(_) if !primary && !m.alt && !m.logo => None,
+            _ => {
+                handled = false;
+                None
+            }
         };
+        if !handled {
+            return (None, false);
+        }
         let text = changed.then(|| edit.text().to_owned());
         self.paint_dirty = true;
         if changed {
             self.invalidate_layout();
         }
-        action.or_else(|| text.map(|text| Action::TextChanged(id, text)))
+        (
+            action.or_else(|| text.map(|text| Action::TextChanged(id, text))),
+            true,
+        )
     }
     pub(super) fn update_menu_bounds(&mut self) {
         let total = self.menu_total();

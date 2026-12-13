@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Validate release tag, manifests, and registry token
+        id: validate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag '$tag' must match ^v[0-9]+\.[0-9]+\.[0-9]+$ (pre-release suffixes are not allowed)." >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "CARGO_REGISTRY_TOKEN secret is required to publish crates to crates.io." >&2
+            exit 1
+          fi
+          python3 - "$version" <<'PY'
+          import sys
+          import tomllib
+
+          expected = sys.argv[1]
+          with open("Cargo.toml", "rb") as f:
+              root = tomllib.load(f)
+
+          ws = root.get("workspace", {})
+          ws_version = ws.get("package", {}).get("version")
+          if ws_version != expected:
+              raise SystemExit(
+                  f"Workspace version {ws_version!r} does not match release tag version {expected!r}."
+              )
+
+          ws_deps = ws.get("dependencies", {})
+          for dep_name in ("knave-ui", "knave-renderer"):
+              dep = ws_deps.get(dep_name)
+              dep_version = dep.get("version") if isinstance(dep, dict) else dep
+              if dep_version != expected:
+                  raise SystemExit(
+                      f"Workspace dependency {dep_name!r} version {dep_version!r} does not match {expected!r}."
+                  )
+
+          for name in ("knave-ui", "knave-renderer", "knave-app"):
+              manifest_path = f"crates/{name}/Cargo.toml"
+              with open(manifest_path, "rb") as f:
+                  manifest = tomllib.load(f)
+              pkg = manifest.get("package", {})
+              if pkg.get("name") != name:
+                  raise SystemExit(
+                      f"Manifest {manifest_path} package.name {pkg.get('name')!r} does not match {name!r}."
+                  )
+              pkg_version = pkg.get("version")
+              if pkg_version != {"workspace": True} and pkg_version != expected:
+                  raise SystemExit(
+                      f"Crate {name!r} version {pkg_version!r} does not match {expected!r}."
+                  )
+
+          print(f"Verified release version {expected} across workspace, dependencies, and crates.")
+          PY
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Install software GPU and fonts
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers fonts-dejavu-core
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check dependency boundary
+        run: python3 scripts/check-dependency-boundary.py
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Run example tests
+        run: cargo test --workspace --examples --locked
+
+      - name: Check documentation build
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+
+      - name: Verify crate packaging
+        run: cargo package --workspace --locked
+
+      - name: Build widget-gallery release binary
+        run: cargo build -p knave-app --example widget-gallery --release --locked
+
+      - name: Package release archive
+        run: |
+          set -euo pipefail
+          archive="knave-ui-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          stage="dist/knave-ui-${GITHUB_REF_NAME}-linux-x86_64"
+          rm -rf dist "$archive" SHA256SUMS.txt
+          mkdir -p "$stage"
+          cp target/release/examples/widget-gallery "$stage/"
+          cp README.md LICENSE CHANGELOG.md "$stage/"
+          tar -C dist -czf "$archive" "knave-ui-${GITHUB_REF_NAME}-linux-x86_64"
+          sha256sum "$archive" > SHA256SUMS.txt
+
+      - name: Publish crates to crates.io in dependency order
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.validate.outputs.version }}"
+
+          wait_for_index() {
+            local pkg="$1"
+            local url="$2"
+            for attempt in $(seq 1 36); do
+              if curl -fsSL -H "Cache-Control: no-cache" "$url" 2>/dev/null | grep -Fq "\"vers\":\"${version}\""; then
+                echo "${pkg} ${version} is now visible in crates.io sparse index."
+                return 0
+              fi
+              echo "Waiting for ${pkg} ${version} in crates.io index (attempt ${attempt}/36)..."
+              sleep 5
+            done
+            echo "Timed out waiting for ${pkg} ${version} in crates.io sparse index." >&2
+            return 1
+          }
+
+          publish_crate() {
+            local pkg="$1"
+            local url="$2"
+            local wait_after="$3"
+
+            if curl -fsSL -H "Cache-Control: no-cache" "$url" 2>/dev/null | grep -Fq "\"vers\":\"${version}\""; then
+              echo "${pkg} ${version} is already published on crates.io; skipping."
+            else
+              cargo publish -p "$pkg" --locked
+            fi
+
+            if [ "$wait_after" = "true" ]; then
+              wait_for_index "$pkg" "$url"
+            fi
+          }
+
+          publish_crate "knave-ui" "https://index.crates.io/kn/av/knave-ui" "true"
+          publish_crate "knave-renderer" "https://index.crates.io/kn/av/knave-renderer" "true"
+          publish_crate "knave-app" "https://index.crates.io/kn/av/knave-app" "false"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.validate.outputs.version }}"
+          archive="knave-ui-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          if python3 - "$version" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          version = sys.argv[1]
+          text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = re.compile(
+              rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)",
+              re.MULTILINE | re.DOTALL,
+          )
+          match = pattern.search(text)
+          notes = match.group(1).strip() if match else ""
+          if not notes:
+              sys.exit(1)
+
+          links = (
+              f"\n\n### Crates.io & Documentation\n"
+              f"- [`knave-ui` {version}](https://crates.io/crates/knave-ui/{version}) "
+              f"([docs.rs](https://docs.rs/knave-ui/{version}))\n"
+              f"- [`knave-renderer` {version}](https://crates.io/crates/knave-renderer/{version}) "
+              f"([docs.rs](https://docs.rs/knave-renderer/{version}))\n"
+              f"- [`knave-app` {version}](https://crates.io/crates/knave-app/{version}) "
+              f"([docs.rs](https://docs.rs/knave-app/{version}))\n"
+          )
+          pathlib.Path("release-notes.md").write_text(notes + links, encoding="utf-8")
+          PY
+          then
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "Knave UI ${GITHUB_REF_NAME}" \
+              --notes-file release-notes.md \
+              "$archive" \
+              SHA256SUMS.txt
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --title "Knave UI ${GITHUB_REF_NAME}" \
+              --generate-notes \
+              "$archive" \
+              SHA256SUMS.txt
+          fi
