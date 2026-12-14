@@ -90,6 +90,9 @@ jobs:
       - name: Check dependency boundary
         run: python3 scripts/check-dependency-boundary.py
 
+      - name: Check docs and crate metadata
+        run: python3 scripts/check-docs-and-metadata.py
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -101,6 +104,9 @@ jobs:
 
       - name: Run example tests
         run: cargo test --workspace --examples --locked
+
+      - name: Run doc tests
+        run: cargo test --doc --workspace --locked
 
       - name: Check documentation build
         run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
@@ -189,7 +195,9 @@ jobs:
               sys.exit(1)
 
           links = (
-              f"\n\n### Crates.io & Documentation\n"
+              f"\n\n### Documentation, Crates.io & API Reference\n"
+              f"- **Documentation site:** [knave-de.github.io/ui/overview](https://knave-de.github.io/ui/overview/) "
+              f"([CSS reference](https://knave-de.github.io/css/overview/))\n"
               f"- [`knave-ui` {version}](https://crates.io/crates/knave-ui/{version}) "
               f"([docs.rs](https://docs.rs/knave-ui/{version}))\n"
               f"- [`knave-renderer` {version}](https://crates.io/crates/knave-renderer/{version}) "
