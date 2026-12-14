@@ -1,6 +1,8 @@
 # Component catalog and coverage
 
-Run `cargo run -p knave-app --example widget-gallery`. The catalog uses public
+> **Note:** User-facing widget guides live on the [Knave documentation site](https://knave-de.github.io/ui/widgets/).
+
+Run `cargo run -p knave-app --example widget-gallery --locked`. The catalog uses public
 Knave UI widgets and shared scene composition. Page switching preserves edits,
 selection and each page's scroll position. The application has no desktop-service
 dependency; desktop presentation belongs to Shell's internal `knave-shell-ui`.
@@ -125,13 +127,12 @@ visible-row painting avoids creating one retained node per data item. Font/image
 caches and renderer frame limits remain bounded. Snapshots reject oversized
 command/text payloads.
 
-The `0.0.1` workspace API marks extensible public enums and structs
-`#[non_exhaustive]` and supplies fluent builders (`Layout::new()`, `Element`,
+The workspace marks extensible public enums and structs `#[non_exhaustive]`
+ahead of `0.1.0` and supplies fluent builders (`Layout::new()`, `Element`,
 `Semantics::new()`, `InteractionState::default()`, `CollectionItem::new()`).
-Shell and standalone hosts adopt password hints, `Key::Character`, and
-context-menu input. No Knave desktop payload, configuration schema or persisted
-data migration is introduced. Publish the `0.0.1` crates before pinning consumers;
-roll back coordinated revisions together.
+Standalone hosts and desktop consumers adopt password hints, `Key::Character`,
+and context-menu input through those typed boundaries without desktop payload or
+persisted schema migrations.
 
 Tests cover typed effects, disabled/hidden exclusion, group traversal, password
 privacy, multiline caret metrics, validation, split cancellation, accordion focus,

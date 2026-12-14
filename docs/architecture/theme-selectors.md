@@ -1,5 +1,7 @@
 # Theme selector reference
 
+> **Note:** User-facing CSS documentation lives on the [Knave documentation site](https://knave-de.github.io/css/selectors/).
+
 Knave UI implements a bounded CSS subset, not a web browser. Named themes are
 loaded from `$XDG_DATA_HOME/knave/themes/<theme-name>/light.css` or `dark.css`
 (`$XDG_DATA_HOME` defaults to `~/.local/share`). Changes are applied live.
