@@ -32,6 +32,11 @@ remain negotiated by winit: it requests compositor decorations when available an
 uses its platform client-decoration fallback otherwise (or may be disabled via
 `WindowOptions::decorations(false)`). There is no custom Knave titlebar in the host.
 
+On Wayland the renderer first tries hardware EGL on the window's display.
+This avoids waking an unrelated GPU while probing Vulkan devices. Explicit GPU
+or backend selection, unsupported display types, and failed EGL setup use
+the general adapter selection path, including software fallback.
+
 The event loop waits when idle, renders on scene invalidation or window exposure,
 and releases window/GPU resources on suspension and exit. Application actions
 can mutate the scene synchronously. Background application work and multiwindow

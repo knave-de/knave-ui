@@ -21,7 +21,7 @@
 //! # }
 //! ```
 
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, sync::Arc};
 
 mod images;
 mod opacity;
@@ -135,6 +135,102 @@ pub async fn select_adapter(
     Err(AdapterSelectionError(format!(
         "no compatible adapter found for {backends:?}, including a forced software fallback; install a Mesa software driver such as llvmpipe or lavapipe"
     )))
+}
+
+/// Rendering resources for a standalone window.
+pub struct WindowGpu {
+    pub instance: wgpu::Instance,
+    pub surface: wgpu::Surface<'static>,
+    pub adapter: wgpu::Adapter,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+}
+
+/// Open the GPU and surface for a standalone window.
+///
+/// Wayland tries hardware EGL on the window's display first unless a GPU or
+/// backend was explicitly selected. Other displays and failed EGL attempts
+/// use the general adapter selection policy.
+pub async fn window_gpu<W: wgpu::DisplayAndWindowHandle + fmt::Debug + Send + Sync + 'static>(
+    window: Arc<W>,
+) -> Result<WindowGpu, Box<dyn Error>> {
+    #[cfg(target_os = "linux")]
+    if wayland_display_first(window.as_ref())
+        && let Ok(result) = surface_with_display(window.clone()).await
+    {
+        return Ok(result);
+    }
+
+    let instance = wgpu::Instance::default();
+    let surface = instance.create_surface(window)?;
+    let adapter = select_adapter(&instance, Some(&surface)).await?;
+    open_window_device(instance, surface, adapter).await
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_display_first(window: &impl wgpu::rwh::HasDisplayHandle) -> bool {
+    use wgpu::rwh::RawDisplayHandle;
+
+    matches!(
+        window.display_handle().map(|handle| handle.as_raw()),
+        Ok(RawDisplayHandle::Wayland(_))
+    ) && wgpu::Instance::enabled_backend_features().contains(wgpu::Backends::GL)
+        && [
+            "WGPU_BACKEND",
+            "WGPU_ADAPTER_NAME",
+            "WGPU_POWER_PREF",
+            "DRI_PRIME",
+            "__NV_PRIME_RENDER_OFFLOAD",
+            "VK_DRIVER_FILES",
+            "VK_ICD_FILENAMES",
+            "VK_LOADER_DRIVERS_SELECT",
+            "VK_LOADER_DRIVERS_DISABLE",
+            "MESA_VK_DEVICE_SELECT",
+        ]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+}
+
+#[cfg(target_os = "linux")]
+async fn surface_with_display<
+    W: wgpu::DisplayAndWindowHandle + fmt::Debug + Send + Sync + 'static,
+>(
+    window: Arc<W>,
+) -> Result<WindowGpu, Box<dyn Error>> {
+    // EGL can use the compositor's display without probing every Vulkan device.
+    let mut descriptor =
+        wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()));
+    descriptor.backends = wgpu::Backends::GL;
+    let instance = wgpu::Instance::new(descriptor);
+    let surface = instance.create_surface(window)?;
+    let adapter = select_adapter(&instance, Some(&surface)).await?;
+    if adapter.get_info().device_type == wgpu::DeviceType::Cpu
+        || !surface
+            .get_capabilities(&adapter)
+            .formats
+            .iter()
+            .any(wgpu::TextureFormat::is_srgb)
+    {
+        return Err(
+            AdapterSelectionError("Wayland EGL has no hardware sRGB surface".into()).into(),
+        );
+    }
+    open_window_device(instance, surface, adapter).await
+}
+
+async fn open_window_device(
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    adapter: wgpu::Adapter,
+) -> Result<WindowGpu, Box<dyn Error>> {
+    let (device, queue) = adapter.request_device(&Default::default()).await?;
+    Ok(WindowGpu {
+        instance,
+        surface,
+        adapter,
+        device,
+        queue,
+    })
 }
 
 fn adapter_score(info: &wgpu::AdapterInfo, preference: wgpu::PowerPreference) -> i32 {
