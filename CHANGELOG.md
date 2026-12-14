@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-14
+
+### Added
+- Complete rustdoc coverage across all public items in `knave-ui`, `knave-renderer`, and `knave-app`, enforced with `#![warn(missing_docs)]` and `RUSTDOCFLAGS="-D warnings"`.
+- Automated CI and release validation script (`scripts/check-docs-and-metadata.py`) enforcing absolute URLs in `README.md`, valid Cargo manifest links, valid `docs/` links, and `missing_docs` checks, plus `cargo test --doc --workspace --locked`.
+- Captured `widget-gallery` showcase screenshot (`docs/assets/widget-gallery.png`) embedded in `README.md` and synced with `knave-de.github.io`.
+
+### Changed
+- Pointed Cargo `homepage` (`https://knave-de.github.io/`) and `documentation` (`https://knave-de.github.io/ui/overview/`) across all workspace crates to the official Knave documentation site, and added documentation links to generated GitHub Release notes.
+- Redesigned `README.md` for GitHub and crates.io with badges, widget-gallery preview, crate overview table, runnable `0.0.2` quickstart, and structured links to `knave-de.github.io` and `docs.rs`.
+- Refreshed `docs/architecture/*.md` and `docs/releasing.md` to remove outdated extraction/migration notes and cross-link `knave-de.github.io`.
+- Retired the legacy nightly release workflow (#34).
+
+### Fixed
+- Try hardware EGL on the window's Wayland display before probing Vulkan devices in `knave_renderer::window_gpu`, avoiding unnecessary discrete GPU wakeups on hybrid laptops (#33).
+- Replaced all broken relative and legacy URLs in published crates.io `README.md` files with verified absolute links.
+
 ## [0.0.1] - 2026-12-13
 
 Initial crates.io and GitHub release of `knave-ui`, `knave-renderer`, and `knave-app`.
@@ -24,5 +41,6 @@ Initial crates.io and GitHub release of `knave-ui`, `knave-renderer`, and `knave
   - Standalone `winit` + `wgpu` window host with `WindowOptions`, `AppContext` (dynamic title, close requests, resize/min/max/maximized/minimized/fullscreen/icon controls, clipboard, redraw requests, and `AppContext::headless` for tests), `KeyEvent` forwarding for unhandled shortcuts, `WakeHandle` for background threads, `file_dropped`, Wayland & X11 `app_id`, Wayland/desktop clipboard, IME bridge, Linux Settings portal theme sync, and `inotify` theme-file reloading.
   - Interactive `widget-gallery` and `opacity-demo` examples.
 
-[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/knave-de/knave-ui/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/knave-de/knave-ui/releases/tag/v0.0.1

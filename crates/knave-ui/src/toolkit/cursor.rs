@@ -46,6 +46,7 @@ impl Scene {
             .map_or(CursorShape::Default, |i| self.node_cursor(i, false))
     }
 
+    /// Override or clear the explicit hover [`CursorShape`] for element `id`.
     pub fn set_cursor(
         &mut self,
         id: ElementId,

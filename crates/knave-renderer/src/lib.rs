@@ -1,8 +1,14 @@
-//! wgpu-backed 2D rendering boundary for [`knave_ui::DisplayList`] scenes.
+#![warn(missing_docs)]
+//! `wgpu`-backed 2D rendering engine for [`knave_ui::DisplayList`] scenes.
 //!
-//! Coordinates SDF rounded-rectangle shape rendering, RGBA/SVG image caching,
-//! isolated group-opacity compositing, and Cosmic Text / Glyphon text layout
-//! and rendering in a single ordered pass.
+//! Coordinates signed-distance rounded-rectangle shapes, RGBA/SVG image
+//! caching, isolated group-opacity compositing, and Cosmic Text / Glyphon text
+//! layout and rendering in a single ordered pass.
+//!
+//! See the [Knave UI documentation site](https://knave-de.github.io/ui/overview/)
+//! and the [Application Model guide](https://knave-de.github.io/ui/application-model/)
+//! for architecture context, or pair with [`knave-ui`](https://docs.rs/knave-ui)
+//! and [`knave-app`](https://docs.rs/knave-app).
 //!
 //! ```no_run
 //! use knave_renderer::{WgpuPainter, WgpuRenderer, select_adapter};
@@ -137,12 +143,17 @@ pub async fn select_adapter(
     )))
 }
 
-/// Rendering resources for a standalone window.
+/// Rendering resources initialized for a standalone window surface.
 pub struct WindowGpu {
+    /// Active `wgpu` instance owning the surface and adapter.
     pub instance: wgpu::Instance,
+    /// Window presentation surface.
     pub surface: wgpu::Surface<'static>,
+    /// Selected hardware or software GPU adapter.
     pub adapter: wgpu::Adapter,
+    /// Logical device used to create pipelines and render targets.
     pub device: wgpu::Device,
+    /// Submission queue associated with [`WindowGpu::device`].
     pub queue: wgpu::Queue,
 }
 
@@ -243,17 +254,20 @@ fn adapter_score(info: &wgpu::AdapterInfo, preference: wgpu::PowerPreference) ->
     }
 }
 
+/// Convenience wrapper owning a default [`wgpu::Instance`].
 pub struct WgpuRenderer {
     instance: wgpu::Instance,
 }
 
 impl WgpuRenderer {
+    /// Create a renderer holding a default `wgpu` instance.
     pub fn new() -> Self {
         Self {
             instance: wgpu::Instance::default(),
         }
     }
 
+    /// Borrow the underlying [`wgpu::Instance`].
     pub fn instance(&self) -> &wgpu::Instance {
         &self.instance
     }

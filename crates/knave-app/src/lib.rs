@@ -1,7 +1,15 @@
-//! Event-driven, single-window winit and wgpu host for retained [`knave_ui`] scenes.
+#![warn(missing_docs)]
+//! Event-driven, single-window `winit` and `wgpu` host for retained [`knave_ui`] scenes.
 //!
 //! Implement [`Application`] for your state and action handling, then pass it to
 //! [`run`], [`run_unthemed`], [`run_with_theme_provider`], or [`run_with_options`].
+//!
+//! Guides and widget references live on the
+//! [Knave UI documentation site](https://knave-de.github.io/ui/overview/)
+//! ([Application Model](https://knave-de.github.io/ui/application-model/) ·
+//! [Getting Started](https://knave-de.github.io/ui/getting-started/)).
+//! See [`knave-ui`](https://docs.rs/knave-ui) for scene/widget primitives and
+//! [`knave-renderer`](https://docs.rs/knave-renderer) for the underlying GPU painter.
 //!
 //! ```no_run
 //! use knave_app::{AppContext, AppResult, Application};
@@ -48,6 +56,7 @@ use winit::{
 
 pub use theme::{ThemeProvider, ThemeSelection};
 
+/// Fallible return type used by [`Application`] hooks and host runners.
 pub type AppResult<T = ()> = Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,16 +70,27 @@ enum HostEvent {
 #[non_exhaustive]
 #[derive(Clone)]
 pub struct WindowOptions {
+    /// Initial window title.
     pub title: String,
+    /// Initial inner size in logical pixels (`[width, height]`).
     pub size: [f64; 2],
+    /// Optional minimum inner size in logical pixels (`[width, height]`).
     pub min_size: Option<[f64; 2]>,
+    /// Optional maximum inner size in logical pixels (`[width, height]`).
     pub max_size: Option<[f64; 2]>,
+    /// Whether the user can resize the window.
     pub resizable: bool,
+    /// Whether the window starts maximized.
     pub maximized: bool,
+    /// Whether compositor or platform window decorations are requested.
     pub decorations: bool,
+    /// Optional Linux application identifier (`app_id` on Wayland, `WM_CLASS` on X11).
     pub app_id: Option<String>,
+    /// Optional window icon image.
     pub icon: Option<UiImage>,
+    /// Optional custom theme provider replacing portal theme tracking.
     pub theme_provider: Option<Arc<dyn ThemeProvider>>,
+    /// Whether to follow the desktop `org.freedesktop.portal.Settings` color scheme.
     pub follow_desktop_theme: bool,
 }
 
@@ -110,47 +130,56 @@ impl WindowOptions {
         }
     }
 
+    /// Set the minimum inner window size in logical pixels (`[width, height]`).
     pub fn min_size(mut self, size: [f64; 2]) -> Self {
         self.min_size = Some(size);
         self
     }
 
+    /// Set the maximum inner window size in logical pixels (`[width, height]`).
     pub fn max_size(mut self, size: [f64; 2]) -> Self {
         self.max_size = Some(size);
         self
     }
 
+    /// Set whether the window can be resized by the user.
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
         self
     }
 
+    /// Set whether the window starts maximized.
     pub fn maximized(mut self, maximized: bool) -> Self {
         self.maximized = maximized;
         self
     }
 
+    /// Set whether window decorations are requested.
     pub fn decorations(mut self, decorations: bool) -> Self {
         self.decorations = decorations;
         self
     }
 
+    /// Set the Linux Wayland `app_id` / X11 `WM_CLASS` identifier.
     pub fn app_id(mut self, app_id: impl Into<String>) -> Self {
         self.app_id = Some(app_id.into());
         self
     }
 
+    /// Set the window icon.
     pub fn icon(mut self, icon: UiImage) -> Self {
         self.icon = Some(icon);
         self
     }
 
+    /// Attach a custom [`ThemeProvider`] and disable automatic portal theme sync.
     pub fn theme_provider(mut self, provider: Arc<dyn ThemeProvider>) -> Self {
         self.theme_provider = Some(provider);
         self.follow_desktop_theme = false;
         self
     }
 
+    /// Enable or disable following the desktop Settings portal color scheme.
     pub fn follow_desktop_theme(mut self, follow: bool) -> Self {
         self.follow_desktop_theme = follow;
         self
@@ -197,10 +226,15 @@ impl WakeHandle {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyEvent {
+    /// Logical key identifier.
     pub key: Key,
+    /// `true` on key press, `false` on key release.
     pub pressed: bool,
+    /// `true` for OS key-repeat events.
     pub repeat: bool,
+    /// Active modifier keys when the event fired.
     pub modifiers: KeyModifiers,
+    /// Optional committed UTF-8 text associated with this key event.
     pub text: Option<String>,
 }
 
@@ -216,6 +250,7 @@ impl KeyEvent {
         }
     }
 
+    /// Attach committed UTF-8 text to this event.
     pub fn text(mut self, text: impl Into<String>) -> Self {
         self.text = Some(text.into());
         self
@@ -286,6 +321,7 @@ impl AppContext<'static> {
 }
 
 impl<'a> AppContext<'a> {
+    /// Return the current window title.
     pub fn title(&self) -> &str {
         match &self.backend {
             ContextBackend::Live { title, .. } => title,
@@ -293,6 +329,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Update the window title.
     pub fn set_title(&mut self, title: impl Into<String>) {
         let next = title.into();
         match &mut self.backend {
@@ -316,6 +353,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Return `true` if window closure has been requested.
     pub fn is_close_requested(&self) -> bool {
         match &self.backend {
             ContextBackend::Live {
@@ -327,6 +365,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Enable or disable user window resizing.
     pub fn set_resizable(&mut self, resizable: bool) {
         match &mut self.backend {
             ContextBackend::Live { window, .. } => window.set_resizable(resizable),
@@ -336,6 +375,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Set or clear the minimum inner window size in logical pixels.
     pub fn set_min_size(&mut self, size: Option<[f64; 2]>) {
         if size.is_some_and(|s| !valid_size(s)) {
             return;
@@ -348,6 +388,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Set or clear the maximum inner window size in logical pixels.
     pub fn set_max_size(&mut self, size: Option<[f64; 2]>) {
         if size.is_some_and(|s| !valid_size(s)) {
             return;
@@ -360,6 +401,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Maximize or unmaximize the window.
     pub fn set_maximized(&mut self, maximized: bool) {
         match &mut self.backend {
             ContextBackend::Live { window, .. } => window.set_maximized(maximized),
@@ -369,6 +411,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Return `true` if the window is currently maximized.
     pub fn is_maximized(&self) -> bool {
         match &self.backend {
             ContextBackend::Live { window, .. } => window.is_maximized(),
@@ -376,6 +419,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Minimize or restore the window.
     pub fn set_minimized(&mut self, minimized: bool) {
         match &mut self.backend {
             ContextBackend::Live { window, .. } => window.set_minimized(minimized),
@@ -385,6 +429,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Enter or exit borderless fullscreen mode.
     pub fn set_fullscreen(&mut self, fullscreen: bool) {
         match &mut self.backend {
             ContextBackend::Live { window, .. } => window.set_fullscreen(if fullscreen {
@@ -398,6 +443,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Return `true` if the window is currently fullscreen.
     pub fn is_fullscreen(&self) -> bool {
         match &self.backend {
             ContextBackend::Live { window, .. } => window.fullscreen().is_some(),
@@ -405,6 +451,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Set or clear the window icon from an RGBA [`UiImage`].
     pub fn set_window_icon(&mut self, icon: Option<&UiImage>) -> Result<(), String> {
         let converted = icon.map(window_icon).transpose()?;
         if let ContextBackend::Live { window, .. } = &mut self.backend {
@@ -413,6 +460,7 @@ impl<'a> AppContext<'a> {
         Ok(())
     }
 
+    /// Return the current inner window size in logical pixels (`[width, height]`).
     pub fn inner_size(&self) -> [f32; 2] {
         match &self.backend {
             ContextBackend::Live { window, .. } => {
@@ -423,6 +471,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Return the current display scale factor (physical pixels per logical pixel).
     pub fn scale_factor(&self) -> f64 {
         match &self.backend {
             ContextBackend::Live { window, .. } => window.scale_factor(),
@@ -430,6 +479,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Schedule a window redraw on the next pass of the event loop.
     pub fn request_redraw(&mut self) {
         match &mut self.backend {
             ContextBackend::Live {
@@ -446,6 +496,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Return `true` if a redraw has been requested during or since the last frame.
     pub fn is_redraw_requested(&self) -> bool {
         match &self.backend {
             ContextBackend::Live {
@@ -468,6 +519,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Store UTF-8 `text` in the platform clipboard.
     pub fn clipboard_store(&mut self, text: String) -> AppResult {
         match &mut self.backend {
             ContextBackend::Live { clipboard, .. } => clipboard.store(text),
@@ -478,6 +530,7 @@ impl<'a> AppContext<'a> {
         }
     }
 
+    /// Read plain UTF-8 text from the platform clipboard.
     pub fn clipboard_load(&mut self) -> AppResult<String> {
         match &mut self.backend {
             ContextBackend::Live { clipboard, .. } => clipboard.load(),
@@ -521,6 +574,7 @@ pub trait Application {
     ) -> AppResult {
         Ok(())
     }
+    /// Borrow the retained [`Scene`] managed by this application.
     fn scene(&mut self) -> &mut Scene;
     /// Clipboard effects are handled before delivery; cut also reports the edited value.
     fn action(&mut self, action: Action, ctx: &mut AppContext<'_>) -> AppResult;

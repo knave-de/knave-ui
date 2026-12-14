@@ -3,9 +3,12 @@ use crate::{Color, UiImage};
 use resvg::{tiny_skia, usvg};
 use std::{cell::RefCell, collections::VecDeque, sync::OnceLock};
 
+/// Style variant for bundled [`TablerIcon`] assets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IconVariant {
+    /// Stroked outline icon variant.
     Outline,
+    /// Solid filled icon variant.
     Filled,
 }
 
@@ -40,6 +43,7 @@ thread_local! {
 }
 
 impl TablerIcon {
+    /// Look up one of the 19 curated bundled Tabler icons by kebab-case `name` and `variant`.
     pub fn named(name: &str, variant: IconVariant) -> Option<Self> {
         macro_rules! asset {
             ($folder:literal, $name:literal) => {{
@@ -75,6 +79,7 @@ impl TablerIcon {
         })
     }
 
+    /// Build an auto-sized [`Widget::TablerIcon`] element for this icon.
     pub fn element(self, id: u64) -> Element {
         Element::new(id, Widget::TablerIcon(self)).layout(Layout {
             width: Length::Auto,
@@ -144,6 +149,7 @@ impl TablerIcon {
 }
 
 impl Element {
+    /// Construct an icon-only button backed by a bundled [`TablerIcon`].
     pub fn tabler_button(
         id: u64,
         image_id: u64,

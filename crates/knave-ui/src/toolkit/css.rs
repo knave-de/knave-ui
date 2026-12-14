@@ -7,8 +7,10 @@ const LIGHT_STYLESHEET: &str = include_str!("../light.css");
 /// Selects a bundled base palette for a scene.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Theme {
+    /// Dark color scheme.
     #[default]
     Dark,
+    /// Light color scheme.
     Light,
 }
 
@@ -25,26 +27,36 @@ impl Theme {
 /// Additional appearance policy applied to desktop UI chrome.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ThemePolicy {
+    /// Base dark or light color scheme.
     pub scheme: Theme,
+    /// Contrast level (`Standard` or `High`).
     pub contrast: Contrast,
+    /// Colorfulness level (`FullColor` or `Monochrome`).
     pub chroma: Chroma,
 }
 
+/// Contrast preference applied by a [`ThemePolicy`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Contrast {
+    /// Standard theme contrast.
     #[default]
     Standard,
+    /// High-contrast borders, focus rings, and 7:1 text contrast.
     High,
 }
 
+/// Color-saturation preference applied by a [`ThemePolicy`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Chroma {
+    /// Standard full-color UI chrome palette.
     #[default]
     FullColor,
+    /// Grayscale UI chrome palette (preserving user images and explicit spans).
     Monochrome,
 }
 
 impl ThemePolicy {
+    /// Construct a [`ThemePolicy`] combining `scheme`, `contrast`, and `chroma`.
     pub const fn new(scheme: Theme, contrast: Contrast, chroma: Chroma) -> Self {
         Self {
             scheme,
@@ -80,22 +92,37 @@ const LIGHT_MONOCHROME: &str = include_str!("../monochrome-light.css");
 const DARK_HIGH_MONOCHROME: &str = include_str!("../monochrome-high-contrast-dark.css");
 const LIGHT_HIGH_MONOCHROME: &str = include_str!("../monochrome-high-contrast-light.css");
 
+/// Resolved CSS style, layout overrides, and generated content for one element state.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
+    /// Resolved paint and typography style.
     pub style: Style,
+    /// Layout border edge widths and colors (`top`, `right`, `bottom`, `left`).
     pub borders: EdgeBorders,
+    /// Optional non-layout focus/decorative outline stroke.
     pub outline: Option<Border>,
+    /// Outline offset from the element border box in logical pixels.
     pub outline_offset: f32,
+    /// Effective inner padding insets in logical pixels.
     pub padding: Insets,
+    /// Effective outer margin insets in logical pixels.
     pub margin: Insets,
+    /// Effective flex/grid child gap in logical pixels.
     pub gap: f32,
+    /// Effective CSS or layout width.
     pub width: Length,
+    /// Effective CSS or layout height.
     pub height: Length,
+    /// Optional minimum width in logical pixels.
     pub min_width: Option<f32>,
+    /// Optional maximum width in logical pixels.
     pub max_width: Option<f32>,
+    /// Optional minimum height in logical pixels.
     pub min_height: Option<f32>,
+    /// Optional maximum height in logical pixels.
     pub max_height: Option<f32>,
+    /// Optional generated text content (for example `checkbox-mark { content: "x"; }`).
     pub content: Option<String>,
     pub(super) width_explicit: bool,
     pub(super) height_explicit: bool,
@@ -132,13 +159,19 @@ impl From<&Element> for ComputedStyle {
         }
     }
 }
+/// Errors returned when parsing or resolving a toolkit CSS stylesheet.
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StylesheetError {
+    /// Malformed CSS syntax or exceeded rule/size limits.
     Syntax,
+    /// Unknown element, pseudo-class, or combinator selector.
     UnsupportedSelector,
+    /// Unknown or unsupported CSS property name.
     UnsupportedProperty,
+    /// Property value failed validation or range checks.
     InvalidValue,
+    /// Malformed, cyclic, or unresolvable `var(--...)` custom property reference.
     Variable,
 }
 impl std::fmt::Display for StylesheetError {

@@ -1,13 +1,18 @@
 /// A rectangle in logical UI coordinates, with its origin at the top-left.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
+    /// Left edge in logical pixels.
     pub x: f32,
+    /// Top edge in logical pixels.
     pub y: f32,
+    /// Width in logical pixels.
     pub width: f32,
+    /// Height in logical pixels.
     pub height: f32,
 }
 
 impl Rect {
+    /// Construct a rectangle at `(x, y)` with size `width` by `height` in logical pixels.
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
@@ -17,6 +22,7 @@ impl Rect {
         }
     }
 
+    /// Return `true` when all coordinates and edges are finite and `width` and `height` are strictly positive.
     pub fn is_finite_positive(self) -> bool {
         self.x.is_finite()
             && self.y.is_finite()
@@ -28,6 +34,7 @@ impl Rect {
             && self.height > 0.0
     }
 
+    /// Return the overlapping sub-rectangle with `other`, or `None` if disjoint or invalid.
     pub fn intersection(self, other: Self) -> Option<Self> {
         if !self.is_finite_positive() || !other.is_finite_positive() {
             return None;
@@ -40,18 +47,25 @@ impl Rect {
     }
 }
 
-/// A 2D affine transform: x'=a*x+c*y+tx, y'=b*x+d*y+ty.
+/// A 2D affine transform: `x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform2D {
+    /// Horizontal scale / matrix element `(0, 0)`.
     pub a: f32,
+    /// Vertical skew / matrix element `(1, 0)`.
     pub b: f32,
+    /// Horizontal skew / matrix element `(0, 1)`.
     pub c: f32,
+    /// Vertical scale / matrix element `(1, 1)`.
     pub d: f32,
+    /// Horizontal translation in logical pixels.
     pub tx: f32,
+    /// Vertical translation in logical pixels.
     pub ty: f32,
 }
 
 impl Transform2D {
+    /// Identity affine transform leaving coordinates unchanged.
     pub const IDENTITY: Self = Self {
         a: 1.0,
         b: 0.0,
@@ -61,6 +75,7 @@ impl Transform2D {
         ty: 0.0,
     };
 
+    /// Construct a translation by `(x, y)` logical pixels.
     pub const fn translation(x: f32, y: f32) -> Self {
         Self {
             tx: x,
@@ -69,6 +84,7 @@ impl Transform2D {
         }
     }
 
+    /// Construct a non-uniform scale by `(x, y)`.
     pub const fn scale(x: f32, y: f32) -> Self {
         Self {
             a: x,
@@ -77,6 +93,7 @@ impl Transform2D {
         }
     }
 
+    /// Construct a clockwise rotation by `radians` around the origin.
     pub fn rotation(radians: f32) -> Self {
         let (sin, cos) = radians.sin_cos();
         Self {
@@ -101,6 +118,7 @@ impl Transform2D {
         }
     }
 
+    /// Transform a 2D point `[x, y]` through this matrix.
     pub fn transform_point(self, point: [f32; 2]) -> [f32; 2] {
         [
             self.a * point[0] + self.c * point[1] + self.tx,
@@ -108,6 +126,7 @@ impl Transform2D {
         ]
     }
 
+    /// Return the axis-aligned bounding box of `rect` after applying this transform.
     pub fn transform_rect_bounds(self, rect: Rect) -> Rect {
         let corners = [
             self.transform_point([rect.x, rect.y]),

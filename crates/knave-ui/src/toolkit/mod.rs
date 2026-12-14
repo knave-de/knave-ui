@@ -1,4 +1,7 @@
 //! Retained application UI scenes. Coordinates are logical pixels; no desktop IPC is performed here.
+//!
+//! Guides for [`Scene`], [`Element`], layout, and widgets live on the
+//! [Knave UI documentation site](https://knave-de.github.io/ui/overview/).
 mod collection;
 mod collection_paint;
 mod color_picker;
@@ -40,12 +43,17 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 pub use text_edit::{InputMode, TextEdit, TextValidation};
 
+/// Cumulative layout, paint, and measurement counters exposed by [`Scene::stats`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneStats {
+    /// Total layout passes executed.
     pub layouts: u64,
+    /// Total display-list paint passes executed.
     pub paints: u64,
+    /// Total text measurement calls issued during layout.
     pub measured_texts: u64,
+    /// Number of visible elements visited in the most recent paint pass.
     pub visible_elements: usize,
 }
 #[derive(Clone, Debug)]
@@ -114,6 +122,7 @@ pub struct Scene {
     list: DisplayList,
     overlay_start: usize,
     stats: SceneStats,
+    /// Enables visual layout/bounds inspection overlays when `true`.
     pub inspect: bool,
 }
 impl Scene {
@@ -206,6 +215,7 @@ impl Scene {
         self.theme
     }
 
+    /// Returns the active [`ThemePolicy`] (scheme, contrast, and chroma).
     pub fn theme_policy(&self) -> ThemePolicy {
         self.theme_policy
     }
@@ -258,9 +268,11 @@ impl Scene {
             }
         }
     }
+    /// Compute the effective CSS style and layout overrides for element `id` using its live interaction state.
     pub fn computed_style(&self, id: ElementId) -> Option<ComputedStyle> {
         self.computed_style_for(id, self.interaction(id)?)
     }
+    /// Compute the effective CSS style and layout overrides for element `id` under `state`.
     pub fn computed_style_for(
         &self,
         id: ElementId,
@@ -358,6 +370,7 @@ impl Scene {
         }
         layout
     }
+    /// Validate `root` and construct a retained [`Scene`] initialized with [`Theme::Dark`].
     pub fn new(root: Element) -> Result<Self, UiError> {
         let mut result = Self {
             theme: Theme::Dark,
@@ -462,6 +475,7 @@ impl Scene {
         }
         Ok(index)
     }
+    /// Return IME text and caret state for the currently focused text input, if any.
     pub fn text_input_state(&self) -> Option<TextInputState> {
         if !self.surface_focused {
             return None;
@@ -508,26 +522,33 @@ impl Scene {
             ),
         })
     }
+    /// Return cumulative layout and paint statistics for this scene.
     pub fn stats(&self) -> SceneStats {
         self.stats
     }
+    /// Return the currently focused [`ElementId`], if any.
     pub fn focus(&self) -> Option<ElementId> {
         self.focus
     }
+    /// Return the [`ElementId`] holding pointer capture, if any.
     pub fn capture(&self) -> Option<ElementId> {
         self.capture.map(|c| c.id)
     }
+    /// Return the most recently laid-out bounds of element `id` in logical pixels.
     pub fn bounds(&self, id: ElementId) -> Option<Rect> {
         self.indices.get(&id).map(|i| self.nodes[*i].bounds)
     }
+    /// Borrow the [`Widget`] stored at `id`, if present.
     pub fn widget(&self, id: ElementId) -> Option<&Widget> {
         self.indices
             .get(&id)
             .map(|i| &self.nodes[*i].element.widget)
     }
+    /// Return `true` when layout or paint is dirty and a new frame should be rendered.
     pub fn needs_frame(&self) -> bool {
         self.layout_dirty || self.paint_dirty
     }
+    /// Replace the [`Layout`] of element `id` and invalidate layout.
     pub fn set_layout(&mut self, id: ElementId, layout: Layout) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         let mut next = self.nodes[i].element.clone();
@@ -537,6 +558,7 @@ impl Scene {
         self.invalidate_layout();
         Ok(())
     }
+    /// Replace the inline [`Style`] of element `id` and invalidate layout.
     pub fn set_style(&mut self, id: ElementId, style: Style) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         let mut next = self.nodes[i].element.clone();
@@ -554,6 +576,7 @@ impl Scene {
         }
         self.set_widget(id, Widget::Text(text.into()))
     }
+    /// Replace the [`Widget`] payload of element `id`, cancelling active interaction inside `id`.
     pub fn set_widget(&mut self, id: ElementId, widget: Widget) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         if (self.nodes[i].element.component == Some(ComponentKind::Span)
@@ -603,6 +626,7 @@ impl Scene {
         self.invalidate_layout();
         Ok(())
     }
+    /// Enable or disable element `id`, dismissing any active popup or capture within it when disabled.
     pub fn set_enabled(&mut self, id: ElementId, enabled: bool) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         if !enabled {
@@ -614,6 +638,7 @@ impl Scene {
         self.paint_dirty = true;
         Ok(())
     }
+    /// Show or hide element `id`, invalidating layout and dismissing any capture or popup inside it.
     pub fn set_visible(&mut self, id: ElementId, visible: bool) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         if !visible {
@@ -759,6 +784,7 @@ impl Scene {
         next.clock = self.clock;
         *self = next;
     }
+    /// Open a [`Widget::Popup`] element, trapping focus if modal and saving the prior focus target.
     pub fn open_popup(&mut self, id: ElementId) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         if !matches!(self.nodes[i].element.widget, Widget::Popup { .. }) {
@@ -777,6 +803,7 @@ impl Scene {
         self.invalidate_layout();
         Ok(())
     }
+    /// Close the topmost open popup and restore focus to the opener if still eligible.
     pub fn close_popup(&mut self) -> Option<ElementId> {
         let (id, previous) = self.scopes.pop()?;
         let i = self.indices[&id];
@@ -786,6 +813,7 @@ impl Scene {
         self.invalidate_layout();
         Some(id)
     }
+    /// Compute the live [`InteractionState`] flags for element `id`.
     pub fn interaction(&self, id: ElementId) -> Option<InteractionState> {
         let i = *self.indices.get(&id)?;
         let node = &self.nodes[i];

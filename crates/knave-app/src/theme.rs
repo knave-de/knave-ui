@@ -11,7 +11,9 @@ use std::sync::{
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ThemeSelection {
+    /// Selected scheme, contrast, and chroma profile.
     pub policy: ThemePolicy,
+    /// Optional user stylesheet layered over the bundled theme profile.
     pub stylesheet: String,
 }
 impl ThemeSelection {
@@ -30,7 +32,9 @@ impl ThemeSelection {
 /// Calls to `load` happen on the event-loop thread; `watch_paths` also runs on
 /// the theme watcher thread and must be safe to call concurrently.
 pub trait ThemeProvider: Send + Sync + 'static {
+    /// Resolve the application's current [`ThemeSelection`].
     fn load(&self) -> Result<ThemeSelection, String>;
+    /// Return filesystem paths whose edits should trigger a live theme reload.
     fn watch_paths(&self) -> Vec<PathBuf>;
 }
 

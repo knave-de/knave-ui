@@ -1,5 +1,6 @@
 use super::*;
 impl Scene {
+    /// Open the [`Widget::ContextMenu`] owned by `owner` anchored at logical `position`.
     pub fn open_context_menu(
         &mut self,
         owner: ElementId,

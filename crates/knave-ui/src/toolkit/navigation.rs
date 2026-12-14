@@ -1,12 +1,17 @@
 use super::*;
 
+/// One segment in an [`Element::breadcrumbs`] navigation trail.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Breadcrumb {
+    /// Element ID assigned to the rendered segment.
     pub id: u64,
+    /// Visible breadcrumb label.
     pub label: String,
+    /// Target identifier emitted by [`Action::OpenLink`] for ancestor crumbs.
     pub target: String,
 }
 impl Element {
+    /// Compose a [`ComponentKind::Breadcrumbs`] navigation bar from `path`.
     pub fn breadcrumbs(id: u64, path: Vec<Breadcrumb>) -> Self {
         let last = path.len().saturating_sub(1);
         let items = path
@@ -78,19 +83,27 @@ impl Scene {
     }
 }
 
+/// Element IDs assigned to the widgets inside a [`CommandPalette`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteIds {
+    /// Modal popup container ID.
     pub popup: u64,
+    /// Heading label ID.
     pub title: u64,
+    /// Search query text-input ID.
     pub query: u64,
+    /// Filtered results collection ID.
     pub results: u64,
 }
+/// Reusable modal searchable command palette helper.
 #[derive(Clone, Debug)]
 pub struct CommandPalette {
+    /// Element IDs used by [`CommandPalette::element`] and [`CommandPalette::handle`].
     pub ids: PaletteIds,
     commands: Vec<CollectionItem>,
 }
 impl CommandPalette {
+    /// Validate `commands` and construct a command palette controller using `ids`.
     pub fn new(ids: PaletteIds, commands: Vec<CollectionItem>) -> Result<Self, UiError> {
         Collection::new(CollectionKind::List, commands.clone())?;
         if commands.len() > MAX_MENU_ITEMS {
@@ -98,6 +111,7 @@ impl CommandPalette {
         }
         Ok(Self { ids, commands })
     }
+    /// Build the modal [`Element`] subtree for this palette, initially hidden.
     pub fn element(&self, title: impl Into<String>) -> Result<Element, UiError> {
         let mut query = Element::new(self.ids.query, Widget::TextInput(TextEdit::new("")?));
         query.command_target = Some(ElementId(self.ids.results));
@@ -113,6 +127,7 @@ impl CommandPalette {
         popup.visible = false;
         Ok(popup)
     }
+    /// Open the command palette modal popup and focus its search query input.
     pub fn open(&self, scene: &mut Scene) -> Result<(), UiError> {
         scene.open_popup(ElementId(self.ids.popup))?;
         scene.set_focus(Some(ElementId(self.ids.query)))

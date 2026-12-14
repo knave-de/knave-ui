@@ -59,6 +59,7 @@ impl Scene {
                 .is_some_and(|id| self.within(self.indices[&id], i))
             || (self.pointer_inside && contains(self.nodes[i].bounds, self.pointer))
     }
+    /// Hide a visible [`Widget::Toast`] element immediately.
     pub fn dismiss_toast(&mut self, id: ElementId) -> Result<(), UiError> {
         let i = *self.indices.get(&id).ok_or(UiError::MissingElement(id))?;
         if !matches!(self.nodes[i].element.widget, Widget::Toast { .. }) {
@@ -68,6 +69,7 @@ impl Scene {
     }
 }
 impl Element {
+    /// Construct a temporary notification toast that expires after `lifetime`.
     pub fn toast(id: u64, message: impl Into<String>, lifetime: Duration) -> Self {
         Self::new(
             id,
@@ -77,6 +79,7 @@ impl Element {
             },
         )
     }
+    /// Construct a determinate (`Some(0.0..=1.0)`) or indeterminate (`None`) progress bar.
     pub fn progress(id: u64, value: Option<f64>) -> Result<Self, UiError> {
         if value.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
             return Err(UiError::InvalidRange);

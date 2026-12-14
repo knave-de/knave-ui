@@ -1,9 +1,18 @@
-//! Renderer-independent UI primitives, CSS-styled widgets, and scene layout.
+#![warn(missing_docs)]
+//! Renderer-independent UI primitives, CSS-styled widgets, and retained scene layout.
 //!
 //! `knave-ui` owns logical geometry ([`Rect`], [`Transform2D`]), paint styles
 //! ([`Color`], [`ShapePaint`], [`TextStyle`]), ordered [`DisplayList`]s, and
 //! the retained [`toolkit::Scene`] interaction model with no GPU, Wayland, or
 //! desktop-service dependencies.
+//!
+//! Guides, widget references, and the CSS specification live on the
+//! [Knave UI documentation site](https://knave-de.github.io/ui/overview/)
+//! ([Widgets](https://knave-de.github.io/ui/widgets/) ·
+//! [CSS Reference](https://knave-de.github.io/css/overview/)).
+//! Pair this crate with [`knave-renderer`](https://docs.rs/knave-renderer) for
+//! `wgpu` rendering and [`knave-app`](https://docs.rs/knave-app) for standalone
+//! application window hosting.
 //!
 //! ```
 //! use knave_ui::toolkit::{
@@ -57,12 +66,17 @@ pub use paint::{
 /// Fonts shipped with Knave UI and loaded by `knave-renderer` by default.
 /// Applications can still request another family through `TextStyle` or CSS.
 pub mod fonts {
+    /// Bundled `Poppins` regular TTF font bytes (`sans-serif`, `OFL-1.1`).
     pub const POPPINS_REGULAR: &[u8] = include_bytes!("../assets/fonts/Poppins-Regular.ttf");
+    /// Bundled `Poppins` bold TTF font bytes (`sans-serif`, `OFL-1.1`).
     pub const POPPINS_BOLD: &[u8] = include_bytes!("../assets/fonts/Poppins-Bold.ttf");
+    /// Bundled `Noto Serif` TTF font bytes (`serif`, `OFL-1.1`).
     pub const NOTO_SERIF: &[u8] = include_bytes!("../assets/fonts/NotoSerif.ttf");
+    /// Bundled `JetBrains Mono` TTF font bytes (`monospace`, `OFL-1.1`).
     pub const JETBRAINS_MONO: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf");
 }
 
+/// Immutable straight-alpha RGBA8 image or scalable themed icon bitmap.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiImage {
     width: u32,
@@ -75,6 +89,10 @@ const MAX_SVG_BYTES: usize = 64 * 1024;
 const MAX_SVG_RASTER_DIM: u32 = 512;
 
 impl UiImage {
+    /// Create an image from straight-alpha RGBA8 pixel bytes (`4 * width * height`).
+    ///
+    /// Returns `None` if `width == 0`, `height == 0`, the byte count overflows,
+    /// or `pixels.len()` does not match `width * height * 4`.
     pub fn from_rgba(width: u32, height: u32, pixels: Vec<u8>) -> Option<Self> {
         let expected = (width as usize)
             .checked_mul(height as usize)?
@@ -138,14 +156,17 @@ impl UiImage {
         Self::from_rgba(width, height, pixels)
     }
 
+    /// Return the image width in pixels.
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    /// Return the image height in pixels.
     pub fn height(&self) -> u32 {
         self.height
     }
 
+    /// Return the straight-alpha RGBA8 pixel buffer (`width * height * 4` bytes).
     pub fn pixels(&self) -> &[u8] {
         &self.pixels
     }
@@ -157,6 +178,7 @@ impl UiImage {
         icon.raster(color, width, height)
     }
 
+    /// Return a stable identity key derived from the backing pixel allocation.
     pub fn cache_key(&self) -> usize {
         Arc::as_ptr(&self.pixels) as *const u8 as usize
     }

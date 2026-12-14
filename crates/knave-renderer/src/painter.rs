@@ -13,19 +13,31 @@ use crate::{
 const MAX_DISPLAY_COMMANDS_PER_FRAME: usize = 8192;
 const MAX_OPACITY_DEPTH: usize = knave_ui::toolkit::MAX_DEPTH;
 
+/// Errors returned while preparing or encoding a [`DisplayList`](knave_ui::DisplayList) frame.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum PainterError {
+    /// Text layout or glyph atlas preparation failed.
     PrepareText(glyphon::PrepareError),
+    /// Text render pass execution failed.
     RenderText(glyphon::RenderError),
+    /// Target texture format is not a supported renderable sRGB format.
     UnsupportedOutputFormat(wgpu::TextureFormat),
+    /// Frame command count exceeded the per-frame ceiling (`8192`).
     TooManyCommands(usize),
+    /// Text run count exceeded the per-frame renderer limit.
     TooManyTextRuns,
+    /// Text command used rotation, shear, or non-uniform scaling.
     UnsupportedTextTransform,
+    /// Total text bytes in the frame exceeded the per-frame limit.
     TextBytesExceeded,
+    /// A requested font family name exceeded 256 bytes.
     FontFamilyTooLong,
+    /// Nested opacity groups exceeded [`knave_ui::toolkit::MAX_DEPTH`].
     OpacityLayerLimit,
+    /// `BeginOpacity` and `EndOpacity` commands in the display list were unbalanced.
     InvalidOpacityGroups,
+    /// Offscreen opacity render targets exceeded the renderer byte budget.
     OpacityTargetBudgetExceeded,
 }
 
@@ -76,6 +88,10 @@ impl fmt::Display for PainterError {
 
 impl Error for PainterError {}
 
+/// Stateful `wgpu` 2D painter for [`knave_ui::DisplayList`] frames.
+///
+/// Retains GPU instance buffers, image/icon texture caches, text glyph atlases,
+/// and reusable offscreen opacity targets across frames.
 pub struct WgpuPainter {
     shapes: ShapePass,
     images: ImagePass,
@@ -112,6 +128,7 @@ impl WgpuPainter {
         })
     }
 
+    /// Return cumulative frame and GPU buffer allocation counters.
     pub fn stats(&self) -> RendererStats {
         RendererStats {
             frames: self.frames,
@@ -121,6 +138,7 @@ impl WgpuPainter {
         }
     }
 
+    /// Encode all commands in `render_list` into `view` at physical pixel `viewport`.
     pub fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -142,6 +160,11 @@ impl WgpuPainter {
         )
     }
 
+    /// Encode `render_list` using separate color and encoded-sRGB text views.
+    ///
+    /// Pass the sRGB view as `view` and its paired Unorm view (from
+    /// [`WgpuPainter::paired_text_format`]) as `text_view` when rendering directly
+    /// to an opaque surface so text blends in encoded sRGB space.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_targets(
         &mut self,
@@ -854,11 +877,16 @@ mod tests {
     }
 }
 
+/// Cumulative frame and GPU buffer allocation statistics for [`WgpuPainter`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RendererStats {
+    /// Total frames encoded so far.
     pub frames: u64,
+    /// Number of times the shape instance buffer was allocated or grown.
     pub shape_buffer_allocations: u64,
+    /// Number of times the image instance buffer was allocated or grown.
     pub image_buffer_allocations: u64,
+    /// Number of offscreen opacity layer targets allocated.
     pub opacity_target_allocations: u64,
 }

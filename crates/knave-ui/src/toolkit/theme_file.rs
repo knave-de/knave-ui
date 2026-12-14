@@ -8,9 +8,13 @@ const MAX_THEME_CSS_BYTES: u64 = 64 * 1024;
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum ThemeFileError {
+    /// Theme name was empty or contained characters outside `[A-Za-z0-9_-]`.
     InvalidName,
+    /// Underlying filesystem error opening or reading the CSS file.
     Io(io::Error),
+    /// Theme CSS file exceeded the 64 KiB size limit.
     TooLarge,
+    /// Theme CSS bytes were not valid UTF-8.
     InvalidUtf8(std::string::FromUtf8Error),
 }
 
@@ -110,6 +114,7 @@ pub struct FileWatcher {
 
 #[cfg(target_os = "linux")]
 impl FileWatcher {
+    /// Spawn a background watcher thread calling `changed` when any path from `paths()` updates.
     pub fn start(
         paths: impl Fn() -> Vec<PathBuf> + Send + 'static,
         changed: impl Fn() + Send + 'static,

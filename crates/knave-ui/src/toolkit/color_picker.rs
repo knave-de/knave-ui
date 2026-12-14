@@ -1,13 +1,19 @@
 use super::*;
 
+/// Backing state for a composed [`ComponentKind::ColorPicker`] panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorPickerState {
+    /// Current selected RGBA color.
     pub value: Color,
+    /// Element ID of the preview [`Widget::ColorSwatch`].
     pub swatch: ElementId,
 }
+/// Metadata linking a channel slider back to its owning color picker.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorChannel {
+    /// Element ID of the parent color picker container.
     pub owner: ElementId,
+    /// Channel index (`0` = red, `1` = green, `2` = blue, `3` = alpha).
     pub channel: usize,
 }
 impl Element {
@@ -41,6 +47,7 @@ impl Element {
     }
 }
 impl Scene {
+    /// Return the current RGBA color of a [`Element::color_picker`] element, if present.
     pub fn color_value(&self, id: ElementId) -> Option<Color> {
         self.nodes[*self.indices.get(&id)?]
             .element

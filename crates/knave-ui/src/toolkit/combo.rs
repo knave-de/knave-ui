@@ -1,6 +1,7 @@
 use super::*;
 
 impl Element {
+    /// Construct a filterable editable combo box with initial `text` and popup `items`.
     pub fn combo_box(
         id: u64,
         text: impl Into<String>,

@@ -1,17 +1,25 @@
 /// An 8-bit sRGB color, with straight alpha.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Color {
+    /// sRGB red channel (`0..=255`).
     pub red: u8,
+    /// sRGB green channel (`0..=255`).
     pub green: u8,
+    /// sRGB blue channel (`0..=255`).
     pub blue: u8,
+    /// Linear straight alpha channel (`0..=255`).
     pub alpha: u8,
 }
 
 impl Color {
+    /// Default dark background color (`#151D28`).
     pub const BACKGROUND: Self = Self::rgba(21, 29, 40, 255);
+    /// Default accent color (`#5DADE2`).
     pub const ACCENT: Self = Self::rgba(93, 173, 226, 255);
+    /// Default foreground text color (`#F0F4F8`).
     pub const TEXT: Self = Self::rgba(240, 244, 248, 255);
 
+    /// Construct an sRGB color from 8-bit `red`, `green`, `blue`, and straight `alpha`.
     pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
         Self {
             red,
@@ -42,21 +50,30 @@ fn srgb_to_linear(channel: u8) -> f32 {
     }
 }
 
+/// Uniform border stroke painted along all four edges of a shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Border {
+    /// Stroke color.
     pub color: Color,
+    /// Stroke width in logical pixels.
     pub width: f32,
 }
 
+/// Independent corner radii in logical pixels (`top_left`, `top_right`, `bottom_right`, `bottom_left`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CornerRadii {
+    /// Top-left corner radius in logical pixels.
     pub top_left: f32,
+    /// Top-right corner radius in logical pixels.
     pub top_right: f32,
+    /// Bottom-right corner radius in logical pixels.
     pub bottom_right: f32,
+    /// Bottom-left corner radius in logical pixels.
     pub bottom_left: f32,
 }
 
 impl CornerRadii {
+    /// Construct corner radii using the same `radius` for all four corners.
     pub const fn uniform(radius: f32) -> Self {
         Self {
             top_left: radius,
@@ -70,32 +87,50 @@ impl CornerRadii {
 /// Border widths and colors for the four edges, in top/right/bottom/left order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EdgeBorders {
+    /// Top edge border.
     pub top: Border,
+    /// Right edge border.
     pub right: Border,
+    /// Bottom edge border.
     pub bottom: Border,
+    /// Left edge border.
     pub left: Border,
 }
 
+/// Drop shadow parameters for a painted shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoxShadow {
+    /// Shadow color.
     pub color: Color,
+    /// Horizontal offset in logical pixels.
     pub offset_x: f32,
+    /// Vertical offset in logical pixels.
     pub offset_y: f32,
+    /// Gaussian-like blur radius in logical pixels.
     pub blur_radius: f32,
+    /// Expansion/contraction radius in logical pixels before blurring.
     pub spread: f32,
 }
 
+/// Visual paint specification for a rectangle or rounded-rectangle primitive.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapePaint {
+    /// Optional interior fill color.
     pub fill: Option<Color>,
+    /// Optional uniform border stroke.
     pub border: Option<Border>,
+    /// Optional per-edge border widths and colors.
     pub edge_borders: Option<EdgeBorders>,
+    /// Corner radii in logical pixels.
     pub radii: CornerRadii,
+    /// Shape opacity multiplier (`0.0..=1.0`).
     pub opacity: f32,
+    /// Optional outer drop shadow.
     pub shadow: Option<BoxShadow>,
 }
 
 impl ShapePaint {
+    /// Create an unbordered, sharp-cornered opaque fill shape with `color`.
     pub fn fill(color: Color) -> Self {
         Self {
             fill: Some(color),
@@ -114,21 +149,29 @@ impl Default for ShapePaint {
     }
 }
 
+/// Line-wrapping policy for text elements and control labels.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextWrap {
+    /// Do not soft-wrap; only explicit newlines break lines.
     None,
+    /// Wrap at word boundaries.
     #[default]
     Word,
+    /// Wrap at word boundaries, breaking long words at grapheme clusters if needed.
     WordOrGlyph,
 }
 
+/// Horizontal text alignment within its layout bounds.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum TextAlign {
+    /// Align to the leading edge (`left` in LTR text).
     #[default]
     Start,
+    /// Center text horizontally.
     Center,
+    /// Align to the trailing edge (`right` in LTR text).
     End,
 }
 
@@ -136,29 +179,45 @@ pub enum TextAlign {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum HeadingLevel {
+    /// Primary heading preset (`24px` / `32px`, weight `700`).
     H1,
+    /// Section heading preset (`20px` / `28px`, weight `700`).
     H2,
+    /// Subsection heading preset (`16px` / `24px`, weight `700`).
     H3,
 }
 
+/// Font slant style.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum FontStyle {
+    /// Upright normal glyphs.
     #[default]
     Normal,
+    /// Italic glyphs or synthetic italic when unavailable.
     Italic,
+    /// Oblique (slanted) glyphs.
     Oblique,
 }
 
+/// Complete typography style used to measure and paint text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
+    /// Foreground text color.
     pub color: Color,
+    /// Font family name or generic CSS family (for example `"sans-serif"`, `"monospace"`).
     pub font_family: String,
+    /// Font size in logical pixels.
     pub font_size: f32,
+    /// Line height in logical pixels.
     pub line_height: f32,
+    /// CSS font weight (`1..=1000`, typically `400` normal or `700` bold).
     pub weight: u16,
+    /// Font slant style.
     pub font_style: FontStyle,
+    /// Line wrapping mode.
     pub wrap: TextWrap,
+    /// Horizontal alignment.
     pub align: TextAlign,
 }
 
@@ -196,19 +255,27 @@ impl Default for TextStyle {
     }
 }
 
+/// How an image scales to fit inside its destination rectangle.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ImageFit {
+    /// Stretch non-uniformly to fill the exact bounds.
     #[default]
     Stretch,
+    /// Scale uniformly to fit entirely inside the bounds without cropping.
     Contain,
+    /// Scale uniformly to cover the entire bounds, cropping excess edges.
     Cover,
 }
 
+/// Visual paint options applied when rendering a [`UiImage`](crate::UiImage).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageStyle {
+    /// Scaling and aspect-ratio fit mode.
     pub fit: ImageFit,
+    /// Image opacity multiplier (`0.0..=1.0`).
     pub opacity: f32,
+    /// Uniform rounded-rectangle clip radius in logical pixels.
     pub corner_radius: f32,
 }
 
@@ -257,12 +324,19 @@ mod tests {
 /// A styled inline run; the paragraph supplies wrapping and alignment.
 #[derive(Clone, Debug)]
 pub struct TextSpan {
+    /// Span text content.
     pub text: String,
+    /// Optional color override; inherits paragraph color when `None`.
     pub color: Option<Color>,
+    /// Font weight (`1..=1000`, defaulting to `400`).
     pub weight: u16,
+    /// Optional font family override.
     pub font_family: Option<String>,
+    /// Optional font slant override.
     pub font_style: Option<FontStyle>,
+    /// Optional font size override in logical pixels.
     pub font_size: Option<f32>,
+    /// Optional line height override in logical pixels.
     pub line_height: Option<f32>,
 }
 impl Default for TextSpan {

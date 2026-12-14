@@ -1,71 +1,25 @@
 # Renderer foundation
 
-## Context
+> **Note:** This is a contributor architecture note. For API and guide documentation, see the [Knave UI documentation site](https://knave-de.github.io/ui/overview/) and [`knave-renderer` on docs.rs](https://docs.rs/knave-renderer).
 
-The original painter mixed GPU setup, command preparation, primitive batching,
-image caching, and a hand-authored bitmap font in one module. It batched fills
-and text separately from images, so mixed display-list order was not preserved.
-That made clipping, effects, text layout, and focused rendering tests difficult
-to add without growing the same module further.
+## Architecture
 
-## Decision
+- **`knave-ui`** owns logical geometry, affine transforms, paint styles, and the ordered renderer-independent `DisplayList`. `DisplayListBuilder` captures accumulated transform and nested rectangular clip state per command.
+- **`knave-renderer`** coordinates shape, image, and text GPU passes (`WgpuPainter`) in one render pass, preserving declared back-to-front visual order (while conservatively batching adjacent text whose paint bounds are disjoint).
+- **Group opacity**: CSS `opacity` emits balanced `BeginOpacity` / `EndOpacity` commands. `WgpuPainter` renders each group into a transparent RGBA8 target and composites it once with premultiplied alpha so overlapping children preserve group opacity semantics.
+  - Group targets are reused by nesting depth, bounded to `MAX_DEPTH` (`48`) nested layers and a `128 MiB` combined active/cache budget. A `3840x2160` RGBA8 target uses ~`31.6 MiB`, so five simultaneously nested targets exceed the budget and return `PainterError::OpacityTargetBudgetExceeded`.
+- **Shapes & images**: Shapes use signed-distance rounded rectangles with fill, uniform or per-edge borders, opacity, and offset/blur/spread drop shadows. Images support `Stretch`/`Contain`/`Cover`, opacity, rounded clipping, affine transforms, device-pixel Tabler rerasterization, and a byte-budgeted (`512 MiB`) GPU texture LRU.
+- **Text**: Uses Cosmic Text for font discovery, shaping, fallback, wrapping, and layout alongside Glyphon for `wgpu` glyph atlases and drawing. Layout/shaping caches are bounded (`128` entries / `4 MiB` estimated storage).
+- **sRGB pipeline**: `Color` stores sRGB-encoded 8-bit channels (`to_linear_rgba` decodes for linear GPU shaders), images use sRGB textures, and `WgpuPainter::encode_targets` pairs sRGB color surfaces with Unorm text views (`paired_text_format`) so text blends in encoded sRGB space on opaque targets. Non-sRGB surface formats are rejected (`PainterError::UnsupportedOutputFormat`).
+- **Clipping**: Rectangular clips are intersected in UI space and enforced with GPU scissor rectangles (rotated clips use conservative axis-aligned bounds).
+- **Adapter selection**: `select_adapter` honors `WGPU_ADAPTER_NAME`, `WGPU_BACKEND`, and `WGPU_POWER_PREF`, defaults to `PowerPreference::LowPower` (preferring integrated GPUs on hybrid laptops), and falls back to compatible CPU software adapters (Mesa `llvmpipe`/`lavapipe`) when no hardware GPU is present. On Wayland, `window_gpu` tries hardware EGL on the window's display first before probing Vulkan adapters.
 
-- `knave-ui` owns logical geometry, affine transforms, paint styles, and the
-  ordered renderer-independent display list. Its builder captures transform
-  and nested rectangular clip state in each command.
-- `knave-renderer` coordinates separate shape, image, and text GPU modules in
-  one render pass, visiting commands in their declared order.
-- CSS opacity emits balanced begin/end group commands. The painter renders each
-  group into a transparent RGBA8 target, then composites it once with premultiplied
-  alpha; overlapping children therefore retain correct group-opacity semantics.
-  Targets are reused by nesting depth, with a 128 MiB combined active/cache
-  budget and at most 48 nested groups. A 3840x2160 target uses about 31.6 MiB,
-  so five simultaneously nested targets exceed the budget and return a typed
-  frame error.
-- Shapes use signed-distance rounded rectangles with fill, border, opacity,
-  spread, offset, and blurred shadows. Images support stretch/contain/cover,
-  opacity, rounded clipping, affine transforms, and a byte-budgeted GPU LRU.
-- Text uses Cosmic Text for system font discovery, shaping, fallback, wrapping,
-  and layout; Glyphon supplies the WGPU glyph atlas and draw path. Font and atlas
-  state live with the painter. Shaped layout and text-run caches are bounded.
-- `Color` stores sRGB-encoded 8-bit channels. Shape and clear colors are
-  converted to linear light, images use sRGB textures, and Glyphon performs
-  text-color decoding. Wayland chooses a supported sRGB surface format, and the
-  painter rejects non-sRGB targets so output values remain consistent.
-- Rectangular clips are intersected in UI space and enforced with GPU scissor
-  rectangles. Rotated clips currently use conservative axis-aligned bounds.
+## Bounds and limits
 
-## Compatibility and limits
+- Per frame: `8,192` display commands (`PainterError::TooManyCommands`), `2,048` text runs, `512 KiB` text bytes, `256`-byte font family limit.
+- Text transforms currently support translation and positive uniform scaling (`PainterError::UnsupportedTextTransform` for rotation, shear, or non-uniform scale); shapes and images support general 2D affine transforms.
+- Backdrop blur, arbitrary-path clipping, and compositor animation scheduling are outside `knave-renderer`. See [Retained scene toolkit](scene-toolkit.md) for scene-level limits.
 
-`DisplayCommand` variants/fields and the fallible, sRGB-only
-`WgpuPainter::new` changed at the Rust crate boundary; the renderer, Wayland,
-and shell workspace consumers were updated together. There is no change to the
-Knave desktop configuration API or compositor behavior. The new opacity group
-display commands are part of the workspace-internal Rust boundary; exhaustive
-`DisplayCommand` matches and host display-list transforms must preserve them.
-External Rust consumers would need a source update before adopting this
-revision.
+## Verification
 
-Text currently supports translation and positive uniform scaling. Rotation,
-shear, and non-uniform text scaling return an explicit frame-preparation error;
-shape and image transforms support general affine matrices. Animation scheduling,
-backdrop blur and non-rectangular clipping are outside this foundation slice.
-The [scene toolkit](scene-toolkit.md) subsequently added persistent GPU instance
-buffer capacity and conservative batching of disjoint text.
-
-## Rollback and verification
-
-Reverting this branch restores the previous painter and dependency graph; no
-configuration or persisted user data is migrated. CPU tests cover scene
-projection, ordering, transforms, clips, text transform constraints, image fit,
-shadow geometry, and scissor conversion. A headless WGPU readback test covers
-mixed primitive order, clipping, rounded shape output, affine transforms,
-shadows, and real system-font pixels. The test can dump its small PNG frame by
-setting `KNAVE_RENDERER_TEST_FRAME`. The 1200x820 visual gallery test exercises
-multiple font sizes, shape effects, image fit modes, clipping, and transforms;
-set `KNAVE_RENDERER_GALLERY_FRAME` to save its PNG for review.
-
-The readback test ran through Vulkan on the available Intel integrated GPU. It
-does not prove live Wayland, installed-binary, or direct-session behavior.
-Idle/normal/stress CPU, memory, and latency measurements are still required
-before making performance claims.
+CPU unit tests cover ordering, transforms, clips, text transform checks, and adapter scoring. GPU readback tests (`offscreen.rs`, `software_adapter.rs`, `text_timing.rs`, `visual_gallery.rs`) verify mixed primitive order, clipping, shadows, sRGB text blending, and stable instance-buffer reuse after warmup. Set `KNAVE_RENDERER_TEST_FRAME` or `KNAVE_RENDERER_GALLERY_FRAME` to save rendered PNG frames.

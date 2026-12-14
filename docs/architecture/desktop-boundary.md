@@ -1,15 +1,16 @@
 # Desktop presentation boundary
 
-The repository extraction retained desktop services in the reusable UI crate.
-Shell now owns desktop scenes, workspace previews, actions, status-bar composition
-and desktop assets in its internal `knave-shell-ui` crate. Generic UI owns geometry,
-paint, images, display lists and widgets; the renderer accepts display lists.
+> **Note:** This is a contributor architecture note. Application developer documentation lives on the [Knave UI documentation site](https://knave-de.github.io/ui/overview/).
 
-This breaks unreleased Rust imports for Shell and its Wayland host. Both consumers
-must move to `knave_shell_ui` together and pin the corresponding UI revision.
-`UiScene::display_list()` replaces renderer-owned desktop scene conversion.
-No desktop protocol, configuration, user data or persisted schema changes.
-Roll out the UI revision before its Shell pin; roll back both revisions together.
+## Overview
 
-Verify UI's dependency graph has no desktop API, test scene conversion and real
-status-title shaping in Shell, and run coordinated builds and the nested harness.
+`knave-ui` and `knave-renderer` provide generic UI primitives, widgets, layout, CSS theming, and `wgpu` rendering with zero desktop-service or Wayland dependencies. Desktop shell projections—workspaces, status bar composition, window rules, desktop assets, and compositor/layer-shell hosting—belong in the [Knave Desktop](https://github.com/knave-de/knave) repository (`knave-shell-ui`).
+
+## Dependency rule
+
+- `knave-ui` depends on no GPU, Wayland, or desktop-service crates (`resvg` and `unicode-segmentation` only, plus `rustix` on Linux for file watching).
+- `knave-renderer` depends on `knave-ui`, `wgpu`, `glyphon`, and `bytemuck`.
+- `knave-app` depends on `knave-ui` and `knave-renderer` for standalone `winit` application hosting.
+- `knave` desktop crates consume `knave-ui` and `knave-renderer` directly, implementing `UiScene` / shell projections in `knave-shell-ui`.
+
+Run `python3 scripts/check-dependency-boundary.py` to verify that no reusable UI crate or dev-dependency pulls in desktop-service packages.

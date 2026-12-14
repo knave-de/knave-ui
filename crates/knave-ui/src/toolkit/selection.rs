@@ -5,13 +5,23 @@ use super::*;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SelectionGroup {
+    /// Horizontal tab bar (`tabs` / `tab` selectors).
     Tabs,
+    /// Vertical sidebar navigation group (`sidebar` / `sidebar-item` selectors).
     Sidebar,
+    /// Vertical radio button group (`radio-group` / `radio` selectors).
     Radio,
+    /// Horizontal segmented control (`segmented-control` / `segment` selectors).
     Segmented,
+    /// Horizontal choice chip group (`chip-group` / `chip` selectors).
     Chips,
+    /// Vertical selectable list (`list` / `list-item` selectors).
     List,
-    IconGrid { columns: usize },
+    /// Two-dimensional grid of selectable items (`icon-grid` / `grid-item` selectors).
+    IconGrid {
+        /// Number of columns per row used for up/down arrow navigation.
+        columns: usize,
+    },
 }
 impl SelectionGroup {
     pub(super) fn role(self) -> Role {
