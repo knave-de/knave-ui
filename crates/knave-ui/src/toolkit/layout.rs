@@ -1,6 +1,7 @@
 use super::*;
 
 impl Scene {
+    /// Measure and place all visible elements within logical viewport `size`.
     pub fn layout(&mut self, size: [f32; 2], text: &mut dyn TextMeasurer) {
         if size.iter().any(|s| !s.is_finite() || *s <= 0.0) {
             return;

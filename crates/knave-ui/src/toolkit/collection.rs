@@ -1,23 +1,32 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// Maximum number of items allowed inside a single [`Collection`].
 pub const MAX_COLLECTION_ITEMS: usize = 100_000;
 const MAX_COLLECTION_TEXT: usize = 1024 * 1024;
 pub(super) const COLLECTION_ROW_HEIGHT: f32 = 36.0;
 
+/// One row, grid cell, tree node, or table record stored inside a [`Collection`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct CollectionItem {
+    /// Caller-supplied stable identity within its owning collection.
     pub id: u64,
+    /// Primary text label (or first column cell in a table).
     pub label: String,
+    /// Additional column values for [`CollectionKind::Table`] rows.
     pub cells: Vec<String>,
+    /// Whether this item can be selected and activated.
     pub enabled: bool,
     /// Tree parents precede children. None marks a root item.
     pub parent: Option<u64>,
+    /// Whether child tree items are currently expanded.
     pub expanded: bool,
+    /// Optional leading icon image.
     pub icon: Option<crate::UiImage>,
 }
 impl CollectionItem {
+    /// Create an enabled root item with `id` and `label`.
     pub fn new(id: u64, label: impl Into<String>) -> Self {
         Self {
             id,
@@ -29,6 +38,7 @@ impl CollectionItem {
             icon: None,
         }
     }
+    /// Populate trailing table column cells after the primary `label`.
     pub fn cells<I, S>(mut self, cells: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -37,31 +47,47 @@ impl CollectionItem {
         self.cells = cells.into_iter().map(Into::into).collect();
         self
     }
+    /// Set whether this item can be selected and activated.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
     }
+    /// Attach this item as a child of `parent` inside a [`CollectionKind::Tree`].
     pub fn parent(mut self, parent: u64) -> Self {
         self.parent = Some(parent);
         self
     }
+    /// Set initial expansion state when used as a tree parent node.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = expanded;
         self
     }
+    /// Attach a leading [`UiImage`](crate::UiImage) icon.
     pub fn icon(mut self, icon: crate::UiImage) -> Self {
         self.icon = Some(icon);
         self
     }
 }
+/// Presentation layout and interaction flavor for a [`Collection`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum CollectionKind {
+    /// Single-column vertical list (`list` selector).
     List,
-    IconGrid { columns: usize },
+    /// Multi-column icon grid (`icon-grid` selector).
+    IconGrid {
+        /// Number of grid columns per row.
+        columns: usize,
+    },
+    /// Hierarchical expandable tree (`tree` selector).
     Tree,
-    Table { headers: Vec<String> },
+    /// Sortable multi-column data table (`table` selector).
+    Table {
+        /// Column header titles (`1..=64`).
+        headers: Vec<String>,
+    },
 }
+/// Bounded, visible-row-painted data collection backing [`Widget::Collection`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Collection {
     pub(super) kind: CollectionKind,
@@ -74,6 +100,7 @@ pub struct Collection {
     parents: BTreeSet<u64>,
 }
 impl Collection {
+    /// Validate `kind` and `items`, initializing visibility and default selection.
     pub fn new(kind: CollectionKind, items: Vec<CollectionItem>) -> Result<Self, UiError> {
         let mut result = Self {
             kind,
@@ -99,16 +126,20 @@ impl Collection {
     pub(super) fn has_children(&self, id: u64) -> bool {
         self.parents.contains(&id)
     }
+    /// Emit [`Action::ItemActivated`] on ordinary pointer selection as well as `Enter`.
     pub fn activate_on_click(mut self) -> Self {
         self.activation_on_click = true;
         self
     }
+    /// Borrow all items stored in the collection.
     pub fn items(&self) -> &[CollectionItem] {
         &self.items
     }
+    /// Return the currently selected item ID, if any.
     pub fn selected(&self) -> Option<u64> {
         self.selected
     }
+    /// Select a visible, enabled item by its `id`.
     pub fn select(&mut self, id: u64) -> Result<(), UiError> {
         if !self
             .visible
@@ -120,6 +151,7 @@ impl Collection {
         self.selected = Some(id);
         Ok(())
     }
+    /// Sort a [`CollectionKind::Table`] in place by `column` (`0` = primary `label`).
     pub fn sort_by(&mut self, column: usize, descending: bool) -> Result<(), UiError> {
         let CollectionKind::Table { headers } = &self.kind else {
             return Err(UiError::InvalidLayout);
@@ -476,19 +508,31 @@ impl Scene {
     }
 }
 
+/// Semantic snapshot of one visible item inside a [`Collection`] or open popup menu.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccessibleItem {
+    /// Item identity scoped to the owning collection or menu.
     pub id: u64,
+    /// Semantic role for this item (`ListItem`, `TreeItem`, `Row`, `GridCell`, or `MenuItem`).
     pub role: Role,
+    /// Primary display name.
     pub name: String,
+    /// `(header, value)` pairs for table rows.
     pub cells: Vec<(String, String)>,
+    /// Visible bounds in logical scene coordinates.
     pub bounds: Rect,
+    /// Whether this item is selected or highlighted.
     pub selected: bool,
+    /// Whether interaction with this item is disabled.
     pub disabled: bool,
+    /// Zero-based nesting depth for tree items.
     pub depth: usize,
+    /// Expansion state for tree items that have children.
     pub expanded: Option<bool>,
+    /// Zero-based visible position within the collection or menu.
     pub position: usize,
+    /// Total count of visible items in the collection or menu.
     pub set_size: usize,
 }
 impl Collection {
@@ -553,6 +597,7 @@ impl Collection {
     }
 }
 impl Scene {
+    /// Programmatically select `item` inside collection `owner` and commit the selection action.
     pub fn select_collection_item(&mut self, owner: ElementId, item: u64) -> Result<(), UiError> {
         let i = *self
             .indices

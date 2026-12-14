@@ -9,6 +9,7 @@ pub struct SceneSnapshot {
     size: [f32; 2],
 }
 impl SceneSnapshot {
+    /// Capture an immutable display-list snapshot of `scene` rendered at logical `size`.
     pub fn capture(
         scene: &mut Scene,
         size: [f32; 2],
@@ -40,6 +41,7 @@ impl SceneSnapshot {
             size,
         })
     }
+    /// Wrap this snapshot as a fixed-size [`Widget::SceneSnapshot`] element.
     pub fn element(self, id: u64) -> Element {
         let size = self.size;
         Element::new(id, Widget::SceneSnapshot(self)).layout(Layout {

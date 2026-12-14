@@ -3,23 +3,35 @@ use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_UNDO_HISTORY: usize = 128;
 
+/// Behavior and validation mode for a [`TextEdit`] field.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum InputMode {
+    /// Standard single-line text input (`text-input`).
     #[default]
     Text,
+    /// Masked single-line password entry (`password-input`).
     Password,
+    /// Multiline text editor (`multiline-input`).
     Multiline,
+    /// Single-line search box cleared by Escape (`search-input`).
     Search,
+    /// Numeric input stepped by Up/Down arrows (`numeric-input`).
     Numeric {
+        /// Minimum valid numeric value.
         min: f64,
+        /// Maximum valid numeric value.
         max: f64,
+        /// Step delta applied per arrow increment.
         step: f64,
     },
 }
+/// Validation rules enforced on [`TextEdit`] submission and state reporting.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextValidation {
+    /// Require at least one non-whitespace character.
     pub required: bool,
+    /// Optional maximum Unicode grapheme cluster count.
     pub max_graphemes: Option<usize>,
 }
 
@@ -48,6 +60,7 @@ impl PartialEq for TextEdit {
     }
 }
 impl TextEdit {
+    /// Construct a single-line text field initialized with `text` (control characters stripped).
     pub fn new(text: impl Into<String>) -> Result<Self, UiError> {
         let text = text.into();
         if text.len() > MAX_TEXT_BYTES {
@@ -66,6 +79,7 @@ impl TextEdit {
             redo_stack: Vec::new(),
         })
     }
+    /// Set the [`InputMode`], validating finite positive numeric bounds and step.
     pub fn with_mode(mut self, mode: InputMode) -> Result<Self, UiError> {
         if let InputMode::Numeric { min, max, step } = mode
             && (!min.is_finite()
@@ -90,6 +104,7 @@ impl TextEdit {
         result.undo_stack.clear();
         Ok(result)
     }
+    /// Set placeholder text displayed when the field is empty.
     pub fn with_placeholder(mut self, placeholder: impl Into<String>) -> Result<Self, UiError> {
         let placeholder = placeholder.into();
         if placeholder.len() > MAX_TEXT_BYTES {
@@ -98,16 +113,20 @@ impl TextEdit {
         self.placeholder = placeholder.chars().filter(|c| !c.is_control()).collect();
         Ok(self)
     }
+    /// Return the configured placeholder string.
     pub fn placeholder(&self) -> &str {
         &self.placeholder
     }
+    /// Return the active [`InputMode`].
     pub fn mode(&self) -> InputMode {
         self.mode
     }
+    /// Attach [`TextValidation`] rules to this field.
     pub fn with_validation(mut self, validation: TextValidation) -> Self {
         self.validation = validation;
         self
     }
+    /// Validate the current value, returning a user-facing error message if invalid.
     pub fn validation_message(&self) -> Option<&'static str> {
         if self.validation.required && self.text.trim().is_empty() {
             return Some("A value is required");
@@ -129,6 +148,7 @@ impl TextEdit {
         }
         None
     }
+    /// Return the visible string (`•`-masked when [`InputMode::Password`] is active).
     pub fn display_text(&self) -> String {
         if self.mode == InputMode::Password {
             "•".repeat(self.text.graphemes(true).count())
@@ -169,25 +189,32 @@ impl TextEdit {
         self.select_all();
         self.insert(&text)
     }
+    /// Return the raw underlying UTF-8 text value.
     pub fn text(&self) -> &str {
         &self.text
     }
+    /// Return the UTF-8 byte offset of the selection anchor.
     pub fn anchor(&self) -> usize {
         self.anchor
     }
+    /// Return the UTF-8 byte offset of the active caret.
     pub fn cursor(&self) -> usize {
         self.cursor
     }
+    /// Return the normalized selection byte range (`start..end`).
     pub fn selection(&self) -> std::ops::Range<usize> {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
     }
+    /// Return the currently selected UTF-8 slice.
     pub fn selected_text(&self) -> &str {
         &self.text[self.selection()]
     }
+    /// Select all text in the field.
     pub fn select_all(&mut self) {
         self.anchor = 0;
         self.cursor = self.text.len();
     }
+    /// Snap the caret to the nearest grapheme boundary at or before `byte`, optionally extending selection.
     pub fn place(&mut self, byte: usize, extend: bool) {
         self.cursor = self
             .text
@@ -201,6 +228,7 @@ impl TextEdit {
             self.anchor = self.cursor;
         }
     }
+    /// Move the caret one grapheme cluster left or right, optionally extending the selection.
     pub fn move_cursor(&mut self, right: bool, extend: bool) {
         let range = self.selection();
         if !extend && !range.is_empty() {
@@ -335,6 +363,7 @@ impl TextEdit {
         self.preedit.clear();
         true
     }
+    /// Insert `text` over the current selection, pushing an undo snapshot and returning whether anything changed.
     pub fn insert(&mut self, text: &str) -> bool {
         let filtered: String = text
             .chars()
@@ -361,12 +390,14 @@ impl TextEdit {
         self.preedit.clear();
         true
     }
+    /// Delete the selection, or one grapheme forward (`Delete`) or backward (`Backspace`).
     pub fn delete(&mut self, forward: bool) -> bool {
         if self.selection().is_empty() {
             self.move_cursor(forward, true);
         }
         self.insert("")
     }
+    /// Delete `before` and `after` UTF-8 bytes around the caret for IME surrounding-text edits.
     pub fn delete_surrounding(&mut self, before: u32, after: u32) -> bool {
         let Some(start) = self.cursor.checked_sub(before as usize) else {
             return false;
@@ -387,6 +418,7 @@ impl TextEdit {
         self.anchor = start;
         true
     }
+    /// Update the active IME composition preedit string.
     pub fn set_preedit(&mut self, text: &str) -> Result<(), UiError> {
         if text.len() > MAX_TEXT_BYTES {
             return Err(UiError::TextTooLong);

@@ -1,12 +1,16 @@
 use super::*;
 
+/// Layout metadata for an [`Element::split_view`] container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitLayout {
+    /// Split axis (`Horizontal` for side-by-side panes, `Vertical` for top/bottom).
     pub orientation: Orientation,
+    /// Minimum size in logical pixels enforced for both panes.
     pub min_pane: f32,
 }
 
 impl Element {
+    /// Compose a collapsible [`ComponentKind::Expander`] with a toggle trigger and `content` element.
     pub fn expander(
         id: u64,
         trigger_id: u64,

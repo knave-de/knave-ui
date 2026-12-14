@@ -1,10 +1,15 @@
 use super::*;
 
+/// Keyboard modifier flags active when an input event occurred.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct KeyModifiers {
+    /// Shift key state.
     pub shift: bool,
+    /// Control key state.
     pub control: bool,
+    /// Alt / Option key state.
     pub alt: bool,
+    /// Super / Command / Logo key state.
     pub logo: bool,
 }
 impl KeyModifiers {
@@ -26,38 +31,69 @@ impl KeyModifiers {
         }
     }
 }
+/// Logical keyboard keys recognized by [`Scene::event`].
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Key {
+    /// Tab key.
     Tab,
+    /// Enter / Return key.
     Enter,
+    /// Spacebar key.
     Space,
+    /// Escape key.
     Escape,
+    /// Left arrow key.
     Left,
+    /// Right arrow key.
     Right,
+    /// Up arrow key.
     Up,
+    /// Down arrow key.
     Down,
+    /// Home key.
     Home,
+    /// End key.
     End,
+    /// PageUp key.
     PageUp,
+    /// PageDown key.
     PageDown,
+    /// Insert key.
     Insert,
+    /// Backspace key.
     Backspace,
+    /// Forward Delete key.
     Delete,
+    /// Normalized character key (constructed via [`Key::char`]).
     Character(char),
+    /// Dedicated context-menu key.
     ContextMenu,
+    /// F1 function key.
     F1,
+    /// F2 function key.
     F2,
+    /// F3 function key.
     F3,
+    /// F4 function key.
     F4,
+    /// F5 function key.
     F5,
+    /// F6 function key.
     F6,
+    /// F7 function key.
     F7,
+    /// F8 function key.
     F8,
+    /// F9 function key.
     F9,
+    /// F10 function key.
     F10,
+    /// F11 function key.
     F11,
+    /// F12 function key.
     F12,
+    /// Any other unmapped key.
     Other,
 }
 impl Key {
@@ -66,97 +102,163 @@ impl Key {
         Self::Character(c.to_lowercase().next().unwrap_or(c))
     }
 }
+/// Input events delivered to [`Scene::event`] in logical pixel coordinates.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
+    /// Pointer moved to logical coordinates `[x, y]`.
     PointerMove([f32; 2]),
+    /// Primary pointer button pressed at logical coordinates `[x, y]`.
     PointerDown([f32; 2]),
+    /// Primary pointer button released at logical coordinates `[x, y]`.
     PointerUp([f32; 2]),
+    /// Pointer left the window or surface.
     PointerLeave,
+    /// Secondary/context-menu click at logical coordinates `[x, y]`.
     ContextMenu([f32; 2]),
+    /// Mouse wheel or trackpad scroll event.
     Scroll {
+        /// Pointer location in logical coordinates `[x, y]`.
         position: [f32; 2],
+        /// Scroll offset delta `[dx, dy]` in logical pixels.
         delta: [f32; 2],
     },
+    /// Key press or release event.
     Key {
+        /// Logical key identifier.
         key: Key,
+        /// `true` on press, `false` on release.
         pressed: bool,
+        /// `true` for OS key repeat.
         repeat: bool,
+        /// Active modifier keys.
         modifiers: KeyModifiers,
     },
+    /// Committed UTF-8 text input for the focused text field.
     Text(String),
+    /// Active IME composition preedit string.
     Preedit(String),
+    /// Plain-text clipboard paste into the focused field.
     Paste(String),
+    /// Clipboard paste targeted at a specific element (used after async clipboard fetch).
     PasteTo {
+        /// Target text input element ID.
         target: ElementId,
+        /// Pasted UTF-8 text.
         text: String,
     },
+    /// Window or surface gained focus.
     FocusGained,
+    /// Structured IME update combining surrounding deletion, commit, and preedit text.
     Ime {
+        /// Optional `(before, after)` byte counts to delete around the caret.
         delete: Option<(u32, u32)>,
+        /// Optional committed text to insert.
         commit: Option<String>,
+        /// Optional updated preedit string (`None` clears preedit).
         preedit: Option<String>,
     },
+    /// Window or surface lost focus.
     FocusLost,
+    /// Cancel any active pointer capture or drag gesture.
     Cancel,
 }
+/// Semantic application events emitted by [`Scene::event`] and [`Scene::advance`].
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    /// A button or control was activated.
     Activated(ElementId),
+    /// A hyperlink (`element_id`, `target`) was activated.
     OpenLink(ElementId, String),
+    /// Submitting an input failed validation (`element_id`, `reason`).
     ValidationFailed(ElementId, String),
+    /// A checkbox or mixed checkbox changed state.
     CheckChanged(ElementId, CheckState),
+    /// A toast expired and became hidden.
     ToastDismissed(ElementId),
+    /// A tree item in a collection expanded or collapsed (`owner`, `item_id`, `expanded`).
     Expanded(ElementId, u64, bool),
+    /// A table collection changed sort column (`owner`, `column_index`, `descending`).
     Sorted(ElementId, usize, bool),
+    /// Keyboard navigation changed the focused cell in a table (`owner`, `item_id`, `column_index`).
     CellFocused(ElementId, u64, usize),
-    /// The final flag is true for a committed keyboard/pointer change.
+    /// The color picker value changed (`owner`, `color`, `committed`).
     ColorChanged(ElementId, Color, bool),
+    /// An in-progress color picker change was cancelled (`owner`, `restored_color`).
     ColorCancelled(ElementId, Color),
+    /// Pagination changed to the zero-based `page` index (`owner`, `page`).
     PageChanged(ElementId, usize),
+    /// A collection item was activated via Enter or click-to-activate (`owner`, `item_id`).
     ItemActivated(ElementId, u64),
+    /// A toggle switch or disclosure changed state (`element_id`, `active`).
     Toggled(ElementId, bool),
+    /// Selection changed within a group, dropdown, menu, or collection (`owner`, `selected_id`).
     Selected(ElementId, u64),
+    /// A slider moved interactively without committing (`element_id`, `value`).
     ValueChanged(ElementId, f64),
+    /// A slider or splitter committed its value (`element_id`, `value`).
     ValueCommitted(ElementId, f64),
+    /// A [`Widget::Draggable`] gesture began (`element_id`).
     DragStarted(ElementId),
+    /// A [`Widget::Draggable`] gesture moved (`element_id`, `[dx, dy]`).
     DragMoved(ElementId, [f32; 2]),
+    /// A [`Widget::Draggable`] gesture completed (`element_id`, `[dx, dy]`).
     DragFinished(ElementId, [f32; 2]),
     /// A configured element drag source crossed its activation threshold.
     DragBegan {
+        /// Source element ID.
         source: ElementId,
+        /// Application payload ID carried by the drag source.
         payload: u64,
     },
     /// The compatible drop target under an active drag changed.
     DragOver {
+        /// Source element ID.
         source: ElementId,
+        /// Current compatible drop target under the pointer, or `None`.
         target: Option<ElementId>,
     },
     /// Release completed a drag. `target` is `None` outside compatible regions.
     Drop {
+        /// Source element ID.
         source: ElementId,
+        /// Application payload ID carried by the drag source.
         payload: u64,
+        /// Drop target element ID, or `None` if released over empty/incompatible space.
         target: Option<ElementId>,
+        /// Release pointer position in logical scene coordinates.
         position: [f32; 2],
     },
+    /// An in-progress interaction was cancelled (`element_id`).
     Cancelled(ElementId),
+    /// Text in an input or combo box changed (`element_id`, `text`).
     TextChanged(ElementId, String),
+    /// An input field submitted its text (`element_id`, `text`).
     Submitted(ElementId, String),
+    /// A popup closed (`popup_id`).
     PopupClosed(ElementId),
+    /// The user triggered Copy inside a text field with selected text.
     Copy(String),
     /// A cut carries both the clipboard payload and the resulting field value.
     Cut {
+        /// Text input element ID.
         id: ElementId,
+        /// Text placed on the clipboard.
         copied: String,
+        /// Resulting field value after removing the selection.
         text: String,
     },
+    /// The user triggered Paste inside `element_id`; the host should reply with [`Input::PasteTo`].
     RequestPaste(ElementId),
 }
+/// Outcome returned by [`Scene::event`] after processing one [`Input`].
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventResult {
+    /// Whether the scene requires repainting.
     pub redraw: bool,
+    /// Optional semantic [`Action`] produced by the input.
     pub action: Option<Action>,
     /// Whether the scene consumed the input event rather than leaving it unhandled.
     pub handled: bool,
@@ -196,6 +298,7 @@ impl Scene {
         }
         Ok(())
     }
+    /// Dispatch a logical input event to the scene and return whether a redraw or [`Action`] resulted.
     pub fn event(&mut self, input: Input) -> EventResult {
         let preserves_styles = matches!(&input, Input::Scroll { .. });
         let interaction_may_change = self.interaction_styles_may_change(&input);
@@ -355,6 +458,7 @@ impl Scene {
                 && n.clip.is_some_and(|c| contains(c, p))
         })
     }
+    /// Return the topmost eligible focusable [`ElementId`] at logical coordinates `p`.
     pub fn hit_test(&self, p: [f32; 2]) -> Option<ElementId> {
         let mut i = self.top_node(p)?;
         loop {

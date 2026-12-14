@@ -5,34 +5,60 @@ use crate::{Color, ImageStyle, Rect, ShapePaint, TextStyle, Transform2D, UiImage
 #[derive(Clone, Debug, PartialEq)]
 pub enum DisplayCommand {
     /// Begin isolated group painting at the requested opacity.
-    BeginOpacity { opacity: f32 },
+    BeginOpacity {
+        /// Group alpha multiplier in `0.0..=1.0`.
+        opacity: f32,
+    },
     /// Composite the current isolated opacity group.
     EndOpacity,
+    /// Draw a rich paragraph composed of styled inline [`TextSpan`](crate::TextSpan) runs.
     RichText {
+        /// Destination bounds in local logical pixels.
         bounds: Rect,
+        /// Styled inline text runs.
         spans: Vec<crate::TextSpan>,
+        /// Base paragraph typography style.
         style: TextStyle,
+        /// Accumulated 2D affine transform.
         transform: Transform2D,
+        /// Optional axis-aligned clip rectangle in scene coordinates.
         clip: Option<Rect>,
     },
+    /// Draw a rectangle or rounded rectangle with optional border and drop shadow.
     Shape {
+        /// Shape bounds in local logical pixels.
         bounds: Rect,
+        /// Fill, border, corner radii, opacity, and shadow settings.
         paint: ShapePaint,
+        /// Accumulated 2D affine transform.
         transform: Transform2D,
+        /// Optional axis-aligned clip rectangle in scene coordinates.
         clip: Option<Rect>,
     },
+    /// Draw a plain text string inside `bounds`.
     Text {
+        /// Text layout bounds in local logical pixels.
         bounds: Rect,
+        /// Typography style.
         style: TextStyle,
+        /// UTF-8 text string.
         text: String,
+        /// Accumulated 2D affine transform.
         transform: Transform2D,
+        /// Optional axis-aligned clip rectangle in scene coordinates.
         clip: Option<Rect>,
     },
+    /// Draw an image or rasterized SVG icon inside `bounds`.
     Image {
+        /// Destination bounds in local logical pixels.
         bounds: Rect,
+        /// Image bitmap or scalable icon descriptor.
         image: UiImage,
+        /// Scaling, opacity, and corner radius settings.
         style: ImageStyle,
+        /// Accumulated 2D affine transform.
         transform: Transform2D,
+        /// Optional axis-aligned clip rectangle in scene coordinates.
         clip: Option<Rect>,
     },
 }
@@ -40,12 +66,16 @@ pub enum DisplayCommand {
 /// An immutable, ordered paint description produced by a UI scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DisplayList {
+    /// Monotonically increasing revision number for this list.
     pub revision: u64,
+    /// Background clear color applied before commands execute.
     pub clear_color: Color,
+    /// Ordered drawing commands in back-to-front paint order.
     pub commands: Vec<DisplayCommand>,
 }
 
 impl DisplayList {
+    /// Create an empty display list with the given `revision` and `clear_color`.
     pub fn new(revision: u64, clear_color: Color) -> Self {
         Self {
             revision,
@@ -65,7 +95,9 @@ impl Default for DisplayList {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisplayListBuildError {
+    /// `push_transform` and `pop_transform` calls were not balanced.
     UnbalancedTransforms,
+    /// `push_clip` and `pop_clip` calls were not balanced.
     UnbalancedClips,
 }
 
@@ -99,6 +131,7 @@ pub struct DisplayListBuilder {
 }
 
 impl DisplayListBuilder {
+    /// Create a new builder initialized with an identity transform and unbounded clip.
     pub fn new(revision: u64, clear_color: Color) -> Self {
         Self {
             list: DisplayList::new(revision, clear_color),
@@ -107,11 +140,13 @@ impl DisplayListBuilder {
         }
     }
 
+    /// Push a `local` transform composed onto the current transform stack.
     pub fn push_transform(&mut self, local: Transform2D) {
         let current = *self.transforms.last().expect("root transform exists");
         self.transforms.push(current.compose(local));
     }
 
+    /// Pop the most recent pushed transform, returning an error if unbalanced.
     pub fn pop_transform(&mut self) -> Result<(), DisplayListBuildError> {
         if self.transforms.len() == 1 {
             return Err(DisplayListBuildError::UnbalancedTransforms);
@@ -140,6 +175,7 @@ impl DisplayListBuilder {
         self.clips.push(next);
     }
 
+    /// Pop the most recent clip rectangle, returning an error if unbalanced.
     pub fn pop_clip(&mut self) -> Result<(), DisplayListBuildError> {
         if self.clips.len() == 1 {
             return Err(DisplayListBuildError::UnbalancedClips);
@@ -148,10 +184,12 @@ impl DisplayListBuilder {
         Ok(())
     }
 
+    /// Append a solid-filled axis-aligned rectangle command.
     pub fn fill_rect(&mut self, bounds: Rect, color: Color) {
         self.shape(bounds, ShapePaint::fill(color));
     }
 
+    /// Append a shape command using the current transform and clip.
     pub fn shape(&mut self, bounds: Rect, paint: ShapePaint) {
         self.push_command(|transform, clip| DisplayCommand::Shape {
             bounds,
@@ -161,6 +199,7 @@ impl DisplayListBuilder {
         });
     }
 
+    /// Append a plain text command using the current transform and clip.
     pub fn text(&mut self, bounds: Rect, text: String, style: TextStyle) {
         self.push_command(|transform, clip| DisplayCommand::Text {
             bounds,
@@ -171,6 +210,7 @@ impl DisplayListBuilder {
         });
     }
 
+    /// Append an image command using the current transform and clip.
     pub fn image(&mut self, bounds: Rect, image: UiImage, style: ImageStyle) {
         self.push_command(|transform, clip| DisplayCommand::Image {
             bounds,
@@ -197,6 +237,7 @@ impl DisplayListBuilder {
         self.list.commands.push(make(transform, clip));
     }
 
+    /// Finish building and return the [`DisplayList`], validating balanced scopes.
     pub fn finish(self) -> Result<DisplayList, DisplayListBuildError> {
         if self.transforms.len() != 1 {
             return Err(DisplayListBuildError::UnbalancedTransforms);
@@ -208,7 +249,9 @@ impl DisplayListBuilder {
     }
 }
 
+/// Compatibility alias for [`DisplayCommand`].
 pub type RenderCommand = DisplayCommand;
+/// Compatibility alias for [`DisplayList`].
 pub type RenderList = DisplayList;
 
 #[cfg(test)]
