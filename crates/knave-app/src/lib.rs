@@ -578,7 +578,22 @@ pub trait Application {
     fn scene(&mut self) -> &mut Scene;
     /// Clipboard effects are handled before delivery; cut also reports the edited value.
     fn action(&mut self, action: Action, ctx: &mut AppContext<'_>) -> AppResult;
-    /// Called for keyboard events not consumed by the retained scene (for example `Ctrl+K`, `F5`).
+    /// Called for every keyboard event *before* the retained scene sees it.
+    ///
+    /// Use this for application-wide shortcuts that must work regardless of focus,
+    /// such as `Alt+Left`/`Ctrl+Left` history navigation while a table or text
+    /// field has keyboard focus. Return `true` to consume the key: the scene,
+    /// [`Application::key_event`], and follow-up `Input::Text` insertion are skipped.
+    ///
+    /// Release events are delivered too; returning `false` for them keeps the
+    /// scene's view of held keys consistent.
+    fn shortcut(&mut self, _event: &KeyEvent, _ctx: &mut AppContext<'_>) -> AppResult<bool> {
+        Ok(false)
+    }
+    /// Called for keyboard events not consumed by [`Application::shortcut`] or the
+    /// retained scene (for example `F5` when no widget uses it). Focused widgets such
+    /// as tables and text fields consume navigation keys first, so shortcuts that must
+    /// always fire belong in [`Application::shortcut`].
     /// Return `true` to mark the key handled and suppress follow-up `Input::Text` insertion.
     fn key_event(&mut self, _event: &KeyEvent, _ctx: &mut AppContext<'_>) -> AppResult<bool> {
         Ok(false)
@@ -1198,34 +1213,14 @@ impl<A: Application> Host<A> {
                     alt: self.modifiers.alt_key(),
                     logo: self.modifiers.super_key(),
                 };
-                let scene_handled = self.input(Input::Key {
+                let key_event = KeyEvent {
                     key: translated,
                     pressed: event.state.is_pressed(),
                     repeat: event.repeat,
                     modifiers,
-                })?;
-                let mut app_handled = false;
-                if !scene_handled && !self.close_requested {
-                    let key_event = KeyEvent {
-                        key: translated,
-                        pressed: event.state.is_pressed(),
-                        repeat: event.repeat,
-                        modifiers,
-                        text: event.text.as_ref().map(|text| text.to_string()),
-                    };
-                    app_handled = self
-                        .with_context(|app, painter, ctx| {
-                            let handled = app.key_event(&key_event, ctx)?;
-                            if handled {
-                                app.after_action(painter, ctx)?;
-                            }
-                            Ok(handled)
-                        })?
-                        .unwrap_or(false);
-                    if app_handled {
-                        self.sync(true);
-                    }
-                }
+                    text: event.text.as_ref().map(|text| text.to_string()),
+                };
+                let app_handled = route_key(self, &key_event)?;
                 if !app_handled
                     && !self.close_requested
                     && event.state == ElementState::Pressed
@@ -1252,6 +1247,73 @@ impl<A: Application> Host<A> {
         event_loop.exit();
     }
 }
+/// Receivers of a keyboard event, in dispatch order.
+trait KeyRoute {
+    /// Application-wide shortcuts that run before the scene.
+    fn shortcut(&mut self, event: &KeyEvent) -> AppResult<bool>;
+    /// The retained scene (focused widget, then scene-level bindings).
+    fn scene_key(&mut self, event: &KeyEvent) -> AppResult<bool>;
+    /// Application fallback for keys nothing else consumed.
+    fn key_event(&mut self, event: &KeyEvent) -> AppResult<bool>;
+    /// Whether the application asked to close and dispatch should stop.
+    fn closing(&self) -> bool;
+}
+
+/// Dispatch a key through shortcut → scene → fallback.
+///
+/// Returns `true` when the application consumed the key (so text insertion is skipped).
+fn route_key(target: &mut impl KeyRoute, event: &KeyEvent) -> AppResult<bool> {
+    if target.shortcut(event)? {
+        return Ok(true);
+    }
+    if target.closing() || target.scene_key(event)? || target.closing() {
+        return Ok(false);
+    }
+    target.key_event(event)
+}
+
+impl<A: Application> Host<A> {
+    fn app_key(
+        &mut self,
+        event: &KeyEvent,
+        hook: fn(&mut A, &KeyEvent, &mut AppContext<'_>) -> AppResult<bool>,
+    ) -> AppResult<bool> {
+        let handled = self
+            .with_context(|app, painter, ctx| {
+                let handled = hook(app, event, ctx)?;
+                if handled {
+                    app.after_action(painter, ctx)?;
+                }
+                Ok(handled)
+            })?
+            .unwrap_or(false);
+        if handled {
+            self.sync(true);
+        }
+        Ok(handled)
+    }
+}
+
+impl<A: Application> KeyRoute for Host<A> {
+    fn shortcut(&mut self, event: &KeyEvent) -> AppResult<bool> {
+        self.app_key(event, A::shortcut)
+    }
+    fn scene_key(&mut self, event: &KeyEvent) -> AppResult<bool> {
+        self.input(Input::Key {
+            key: event.key,
+            pressed: event.pressed,
+            repeat: event.repeat,
+            modifiers: event.modifiers,
+        })
+    }
+    fn key_event(&mut self, event: &KeyEvent) -> AppResult<bool> {
+        self.app_key(event, A::key_event)
+    }
+    fn closing(&self) -> bool {
+        self.close_requested
+    }
+}
+
 impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: HostEvent) {
         match event {
@@ -1740,5 +1802,145 @@ mod tests {
         let mut shifted = press;
         shifted.modifiers.shift = true;
         assert!(!shifted.is_shortcut(Key::Character('k')));
+    }
+
+    /// Mirrors `Host` key routing with a real scene and an app that binds
+    /// `Ctrl+Left`/`Ctrl+Right` to history navigation in both hooks.
+    struct FileManager {
+        scene: Scene,
+        use_shortcut_hook: bool,
+        history: Vec<&'static str>,
+        closing: bool,
+    }
+
+    impl FileManager {
+        fn new(use_shortcut_hook: bool) -> Self {
+            struct Fixed;
+            impl TextMeasurer for Fixed {
+                fn measure(&mut self, text: &str, style: &TextStyle, width: f32) -> TextLayout {
+                    TextLayout {
+                        size: [(text.len() as f32 * 8.0).min(width), style.line_height],
+                        carets: Vec::new(),
+                    }
+                }
+                fn measure_spans(
+                    &mut self,
+                    spans: &[knave_ui::TextSpan],
+                    style: &TextStyle,
+                    width: f32,
+                ) -> TextLayout {
+                    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+                    self.measure(&text, style, width)
+                }
+            }
+            let files = Collection::new(
+                CollectionKind::Table {
+                    headers: vec!["Name".into(), "Size".into()],
+                },
+                vec![
+                    CollectionItem::new(1, "a.txt").cells(["1 KB"]),
+                    CollectionItem::new(2, "b.txt").cells(["2 KB"]),
+                ],
+            )
+            .unwrap();
+            let mut scene = Scene::new(Element::new(0, Widget::Panel).children(vec![
+                Element::new(1, Widget::Collection(files)).layout(Layout {
+                    height: Length::Px(200.0),
+                    ..Default::default()
+                }),
+            ]))
+            .unwrap();
+            scene.layout([400.0, 300.0], &mut Fixed);
+            Self {
+                scene,
+                use_shortcut_hook,
+                history: Vec::new(),
+                closing: false,
+            }
+        }
+
+        fn history_key(&mut self, event: &KeyEvent) -> bool {
+            if !event.pressed || !event.modifiers.control {
+                return false;
+            }
+            match event.key {
+                Key::Left => self.history.push("back"),
+                Key::Right => self.history.push("forward"),
+                _ => return false,
+            }
+            true
+        }
+    }
+
+    impl KeyRoute for FileManager {
+        fn shortcut(&mut self, event: &KeyEvent) -> AppResult<bool> {
+            Ok(self.use_shortcut_hook && self.history_key(event))
+        }
+        fn scene_key(&mut self, event: &KeyEvent) -> AppResult<bool> {
+            Ok(self
+                .scene
+                .event(Input::Key {
+                    key: event.key,
+                    pressed: event.pressed,
+                    repeat: event.repeat,
+                    modifiers: event.modifiers,
+                })
+                .handled)
+        }
+        fn key_event(&mut self, event: &KeyEvent) -> AppResult<bool> {
+            Ok(!self.use_shortcut_hook && self.history_key(event))
+        }
+        fn closing(&self) -> bool {
+            self.closing
+        }
+    }
+
+    fn ctrl(key: Key) -> KeyEvent {
+        KeyEvent::new(
+            key,
+            true,
+            false,
+            KeyModifiers {
+                control: true,
+                ..KeyModifiers::default()
+            },
+        )
+    }
+
+    #[test]
+    fn focused_table_swallows_ctrl_arrows_before_fallback_key_event() {
+        let mut app = FileManager::new(false);
+        assert!(route_key(&mut app, &ctrl(Key::Right)).unwrap());
+        assert_eq!(app.history, ["forward"], "unfocused: fallback sees the key");
+
+        app.scene.set_focus(Some(ElementId(1))).unwrap();
+        route_key(&mut app, &ctrl(Key::Left)).unwrap();
+        assert_eq!(app.history, ["forward"], "focused table consumed Ctrl+Left");
+    }
+
+    #[test]
+    fn shortcut_hook_runs_before_focused_table() {
+        let mut app = FileManager::new(true);
+        app.scene.set_focus(Some(ElementId(1))).unwrap();
+        let before = app.scene.widget(ElementId(1)).cloned();
+
+        assert!(route_key(&mut app, &ctrl(Key::Left)).unwrap());
+        assert!(route_key(&mut app, &ctrl(Key::Right)).unwrap());
+        assert_eq!(app.history, ["back", "forward"]);
+        assert_eq!(app.scene.widget(ElementId(1)).cloned(), before);
+
+        // Plain arrows still reach the table.
+        let right = KeyEvent::new(Key::Right, true, false, KeyModifiers::default());
+        assert!(!route_key(&mut app, &right).unwrap());
+        assert_ne!(app.scene.widget(ElementId(1)).cloned(), before);
+        assert_eq!(app.history, ["back", "forward"]);
+    }
+
+    #[test]
+    fn closing_stops_dispatch_after_shortcut() {
+        let mut app = FileManager::new(false);
+        app.closing = true;
+        assert!(!route_key(&mut app, &ctrl(Key::Left)).unwrap());
+        assert!(app.history.is_empty());
     }
 }
