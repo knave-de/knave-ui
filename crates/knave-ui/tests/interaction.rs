@@ -1742,6 +1742,36 @@ fn tooltip_uses_readable_text_and_stays_inside_the_viewport() {
 }
 
 #[test]
+fn tooltip_box_fits_short_labels_and_wraps_long_ones_at_the_limit() {
+    let tooltip_width = |label: &str| {
+        let mut button = leaf(1, Widget::Button("Hover".into()));
+        button.tooltip = Some(label.into());
+        let mut s = scene(vec![button]);
+        s.event(Input::PointerMove([20.0, 20.0]));
+        let list = s.display_list([800.0, 400.0], &mut Metrics);
+        let index = list
+            .commands
+            .iter()
+            .position(|c| matches!(c, knave_ui::DisplayCommand::Text { text, .. } if text == label))
+            .unwrap();
+        // The tooltip's box is the shape painted just before its label.
+        list.commands[..index]
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                knave_ui::DisplayCommand::Shape { bounds, .. } => Some(bounds.width),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let short = tooltip_width("a.sh");
+    let longer = tooltip_width("a-longer-name.sh");
+    assert!(short < longer, "{short} vs {longer}");
+    assert!(longer < 280.0);
+    assert_eq!(tooltip_width(&"word ".repeat(80)), 280.0);
+}
+
+#[test]
 fn focus_outline_is_for_keyboard_and_disappears_when_control_is_disabled() {
     let mut s = scene(vec![leaf(1, Widget::Button("Clear all".into()))]);
     let outlined = |s: &mut Scene| {
