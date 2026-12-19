@@ -6,8 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-19
+
 ### Added
+- Opt-in Linux file drag handling and portal dialog parenting in the `knave-app` host, with bounded drag transfer workers (#42).
+- Drag sources can carry a preview image shown in the drag ghost, and the active ghost label updates for the same payload; hosts can read it with `drag_preview()`.
 - `Application::shortcut` in `knave-app`, called for every key before the retained scene, so app-wide shortcuts (for example `Ctrl+Left`/`Ctrl+Right` history navigation) keep working while a focused table or text field would otherwise consume them. Returning `true` skips the scene, `key_event`, and text insertion.
+
+### Changed
+- Menus fit their rows up to the window height, separate labels from right-aligned shortcut hints with a tab, inset row highlights, and hit-test the drawn rows (#41).
+- Styles are invalidated only for changed nodes and their descendants, computed custom properties are shared with descendants, ellipsized labels are cached, and hover is re-resolved after layout.
+- The renderer keeps a scene's text layouts in a cache sized from `MAX_ELEMENTS` with a 32 MiB ceiling, reducing text reshaping during rebuilds.
+
+### Fixed
+- Tooltips are measured at the 280px wrap limit and sized to their widest line (#40).
 
 ## [0.0.2] - 2026-12-14
 
@@ -44,6 +56,7 @@ Initial crates.io and GitHub release of `knave-ui`, `knave-renderer`, and `knave
   - Standalone `winit` + `wgpu` window host with `WindowOptions`, `AppContext` (dynamic title, close requests, resize/min/max/maximized/minimized/fullscreen/icon controls, clipboard, redraw requests, and `AppContext::headless` for tests), `KeyEvent` forwarding for unhandled shortcuts, `WakeHandle` for background threads, `file_dropped`, Wayland & X11 `app_id`, Wayland/desktop clipboard, IME bridge, Linux Settings portal theme sync, and `inotify` theme-file reloading.
   - Interactive `widget-gallery` and `opacity-demo` examples.
 
-[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.3...HEAD
+[0.0.3]: https://github.com/knave-de/knave-ui/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/knave-de/knave-ui/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/knave-de/knave-ui/releases/tag/v0.0.1
