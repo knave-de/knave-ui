@@ -39,6 +39,10 @@
 //! ```
 
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod drag;
+#[cfg(target_os = "linux")]
+mod parent;
 mod theme;
 
 use std::{error::Error, fmt, path::PathBuf, sync::Arc};
@@ -61,6 +65,8 @@ pub type AppResult<T = ()> = Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HostEvent {
+    #[cfg(target_os = "linux")]
+    DragReady,
     DesktopTheme,
     ThemeFile,
     Wake,
@@ -86,6 +92,8 @@ pub struct WindowOptions {
     pub decorations: bool,
     /// Optional Linux application identifier (`app_id` on Wayland, `WM_CLASS` on X11).
     pub app_id: Option<String>,
+    portal_parent: Option<(String, bool)>,
+    file_drag: bool,
     /// Optional window icon image.
     pub icon: Option<UiImage>,
     /// Optional custom theme provider replacing portal theme tracking.
@@ -105,6 +113,8 @@ impl fmt::Debug for WindowOptions {
             .field("maximized", &self.maximized)
             .field("decorations", &self.decorations)
             .field("app_id", &self.app_id)
+            .field("portal_parent", &self.portal_parent.is_some())
+            .field("file_drag", &self.file_drag)
             .field("icon", &self.icon)
             .field("has_theme_provider", &self.theme_provider.is_some())
             .field("follow_desktop_theme", &self.follow_desktop_theme)
@@ -124,10 +134,24 @@ impl WindowOptions {
             maximized: false,
             decorations: true,
             app_id: None,
+            portal_parent: None,
+            file_drag: false,
             icon: None,
             theme_provider: None,
             follow_desktop_theme: true,
         }
+    }
+
+    /// Attach a portal dialog to the calling application when supported.
+    pub fn portal_parent(mut self, parent: Option<(String, bool)>) -> Self {
+        self.portal_parent = parent;
+        self
+    }
+
+    /// Enable Wayland file drag-and-drop for this window.
+    pub fn file_drag(mut self, enabled: bool) -> Self {
+        self.file_drag = enabled;
+        self
     }
 
     /// Set the minimum inner window size in logical pixels (`[width, height]`).
@@ -541,6 +565,28 @@ impl<'a> AppContext<'a> {
 
 /// Application state and service integration stay outside the UI scene.
 pub trait Application {
+    /// URIs and private modifier flags for a drag leaving the client area.
+    fn drag_uris(&mut self, _source: ElementId) -> Option<(Vec<u8>, u8)> {
+        None
+    }
+    /// One incoming Wayland URI offer, including its final logical position.
+    fn drop_uris(
+        &mut self,
+        _bytes: Vec<u8>,
+        _private: bool,
+        _point: [f32; 2],
+        _ctx: &mut AppContext,
+    ) -> AppResult {
+        Ok(())
+    }
+
+    /// Current pointer modifiers, cleared whenever the window loses focus.
+    fn modifiers_changed(&mut self, _modifiers: KeyModifiers) {}
+    /// Notification after the backing surface has been resized.
+    fn resized(&mut self, _ctx: &mut AppContext<'_>) -> AppResult {
+        Ok(())
+    }
+
     /// Application ID used on Wayland (`app_id`) and X11 (`WM_CLASS`).
     fn app_id(&self) -> Option<&str> {
         None
@@ -573,6 +619,17 @@ pub trait Application {
         _ctx: &mut AppContext<'_>,
     ) -> AppResult {
         Ok(())
+    }
+    /// Pointer press, motion, release and wheel scrolling before the scene sees them, for
+    /// gestures the scene has no widget for (such as rubber-band selection).
+    /// Return `true` to consume the input.
+    fn pointer(&mut self, _input: &Input, _ctx: &mut AppContext<'_>) -> AppResult<bool> {
+        Ok(false)
+    }
+    /// Extra display commands painted above application content and below
+    /// menus, tooltips and drag previews, in logical pixels.
+    fn overlay(&mut self) -> Vec<DisplayCommand> {
+        Vec::new()
     }
     /// Borrow the retained [`Scene`] managed by this application.
     fn scene(&mut self) -> &mut Scene;
@@ -751,6 +808,8 @@ fn window_icon(image: &UiImage) -> Result<WindowIcon, String> {
 }
 
 struct Gpu {
+    #[cfg(target_os = "linux")]
+    drag: Option<drag::Drag>,
     clipboard: clipboard::Clipboard,
     // Drop the surface before its window.
     surface: wgpu::Surface<'static>,
@@ -762,6 +821,8 @@ struct Gpu {
     supports_paired_text_views: bool,
     painter: WgpuPainter,
     occluded: bool,
+    last_cursor: Option<CursorShape>,
+    ime_allowed: bool,
 }
 impl Gpu {
     fn new(window: Arc<Window>) -> AppResult<Self> {
@@ -803,6 +864,8 @@ impl Gpu {
         surface.configure(&device, &config);
         let clipboard = clipboard::Clipboard::new(&window)?;
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            drag: None,
             clipboard,
             surface,
             window,
@@ -813,6 +876,8 @@ impl Gpu {
             supports_paired_text_views,
             painter,
             occluded: false,
+            last_cursor: None,
+            ime_allowed: false,
         })
     }
     fn resize(&mut self) {
@@ -830,7 +895,7 @@ impl Gpu {
             .to_logical::<f32>(self.window.scale_factor());
         scene.layout([size.width, size.height], &mut self.painter);
     }
-    fn draw(&mut self, scene: &mut Scene) -> AppResult {
+    fn draw(&mut self, scene: &mut Scene, overlay: Vec<DisplayCommand>) -> AppResult {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
@@ -865,6 +930,10 @@ impl Gpu {
         let mut list = scene
             .display_list([logical.width, logical.height], &mut self.painter)
             .clone();
+        if !overlay.is_empty() {
+            let at = scene.overlay_start().min(list.commands.len());
+            list.commands.splice(at..at, overlay);
+        }
         scale_list(&mut list, scale);
         let view = frame.texture.create_view(&Default::default());
         let opaque_root = list.clear_color.alpha == u8::MAX;
@@ -1017,6 +1086,22 @@ impl<A: Application> Host<A> {
         };
         // Hit testing must see the latest layout, including resize and action mutations.
         gpu.layout(self.app.scene());
+        if matches!(
+            input,
+            Input::PointerDown(_)
+                | Input::PointerMove(_)
+                | Input::PointerUp(_)
+                | Input::Scroll { .. }
+        ) && self
+            .with_context(|app, _, ctx| app.pointer(&input, ctx))?
+            .unwrap_or(false)
+        {
+            self.sync(true);
+            return Ok(true);
+        }
+        let Some(gpu) = &mut self.gpu else {
+            return Ok(false);
+        };
         let result = self.app.scene().event(input);
         if let Some(action) = result.action {
             let clipboard_result = match &action {
@@ -1054,10 +1139,16 @@ impl<A: Application> Host<A> {
         gpu.layout(self.app.scene());
         let scene = self.app.scene();
         let cursor = scene.cursor();
-        gpu.window.set_cursor_visible(cursor != CursorShape::Hidden);
-        gpu.window.set_cursor(cursor_icon(cursor));
+        if gpu.last_cursor != Some(cursor) {
+            gpu.window.set_cursor_visible(cursor != CursorShape::Hidden);
+            gpu.window.set_cursor(cursor_icon(cursor));
+            gpu.last_cursor = Some(cursor);
+        }
         let state = scene.text_input_state();
-        gpu.window.set_ime_allowed(state.is_some());
+        if gpu.ime_allowed != state.is_some() {
+            gpu.ime_allowed = state.is_some();
+            gpu.window.set_ime_allowed(gpu.ime_allowed);
+        }
         if let Some(state) = state {
             gpu.window
                 .set_ime_purpose(if state.purpose == TextPurpose::Password {
@@ -1115,12 +1206,14 @@ impl<A: Application> Host<A> {
                     gpu.resize();
                     gpu.window.request_redraw();
                 }
+                self.with_context(|app, _, ctx| app.resized(ctx))?;
                 self.sync(true);
             }
             WindowEvent::RedrawRequested => {
                 self.redraw_requested = false;
                 if let Some(gpu) = &mut self.gpu {
-                    gpu.draw(self.app.scene())?;
+                    let overlay = self.app.overlay();
+                    gpu.draw(self.app.scene(), overlay)?;
                 }
                 self.sync(false);
             }
@@ -1135,6 +1228,7 @@ impl<A: Application> Host<A> {
             WindowEvent::Focused(focused) => {
                 if !focused {
                     self.modifiers = ModifiersState::empty();
+                    self.app.modifiers_changed(KeyModifiers::default());
                     self.composing = false;
                 }
                 self.input(if focused {
@@ -1143,12 +1237,39 @@ impl<A: Application> Host<A> {
                     Input::FocusLost
                 })?;
             }
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+                self.app.modifiers_changed(KeyModifiers {
+                    shift: self.modifiers.shift_key(),
+                    control: self.modifiers.control_key(),
+                    alt: self.modifiers.alt_key(),
+                    logo: self.modifiers.super_key(),
+                });
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = self.gpu.as_ref().map_or(1.0, |g| g.window.scale_factor());
                 let p = position.to_logical::<f32>(scale);
                 self.pointer = [p.x, p.y];
                 self.input(Input::PointerMove(self.pointer))?;
+                #[cfg(target_os = "linux")]
+                if let Some(gpu) = self.gpu.as_mut() {
+                    let dim = gpu.window.inner_size().to_logical::<f32>(scale);
+                    let icon = self
+                        .app
+                        .scene()
+                        .drag_preview()
+                        .and_then(|(_, image)| image.cloned());
+                    if (p.x < 0. || p.y < 0. || p.x >= dim.width || p.y >= dim.height)
+                        && let Some(source) = self.app.scene().dragging()
+                        && let Some((bytes, flags)) = self.app.drag_uris(source)
+                        && gpu
+                            .drag
+                            .as_mut()
+                            .is_some_and(|d| d.begin(bytes, flags, icon.as_ref()))
+                    {
+                        self.input(Input::Cancel)?;
+                    }
+                }
             }
             WindowEvent::CursorLeft { .. } => {
                 self.input(Input::PointerLeave)?;
@@ -1371,6 +1492,8 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
             }
             #[cfg(not(target_os = "linux"))]
             HostEvent::DesktopTheme | HostEvent::ThemeFile => {}
+            #[cfg(target_os = "linux")]
+            HostEvent::DragReady => {}
             HostEvent::Wake => {
                 if let Err(error) = self.with_context(|app, painter, ctx| app.wake(painter, ctx)) {
                     self.fail(event_loop, error);
@@ -1389,6 +1512,23 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
         if self.gpu.is_none() {
             return;
         }
+        #[cfg(not(target_os = "linux"))]
+        let reading = false;
+        #[cfg(target_os = "linux")]
+        let mut reading = false;
+        #[cfg(target_os = "linux")]
+        if let Some(d) = self.gpu.as_mut().and_then(|g| g.drag.as_mut()) {
+            let drops = d.poll();
+            reading = d.reading();
+            for (bytes, private, point) in drops {
+                if let Err(e) =
+                    self.with_context(|app, _, ctx| app.drop_uris(bytes, private, point, ctx))
+                {
+                    self.fail(event_loop, e);
+                    return;
+                }
+            }
+        }
         if let Err(error) = self.advance_scene() {
             self.fail(event_loop, error);
             return;
@@ -1398,6 +1538,12 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         self.sync(true);
+        if reading {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                std::time::Instant::now() + std::time::Duration::from_millis(16),
+            ));
+            return;
+        }
         event_loop.set_control_flow(
             self.app
                 .scene()
@@ -1446,8 +1592,30 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
                     attributes
                 }
             };
-            let window = Arc::new(event_loop.create_window(attributes)?);
-            let mut gpu = Gpu::new(window)?;
+            #[cfg(target_os = "linux")]
+            let mut gpu = {
+                use winit::platform::x11::ActiveEventLoopExtX11;
+                let parent = self.options.portal_parent.as_ref();
+                let x11 = parent
+                    .and_then(|(id, modal)| parent::xid(id).map(|id| (id, *modal)))
+                    .filter(|_| event_loop.is_x11());
+                let window =
+                    Arc::new(event_loop.create_window(attributes.with_visible(x11.is_none()))?);
+                if let Some((id, modal)) = x11 {
+                    if let Err(error) = parent::attach_x11(&window, id, modal) {
+                        log::debug!("could not attach X11 portal parent: {error}");
+                    }
+                    window.set_visible(true);
+                }
+                let mut gpu = Gpu::new(window)?;
+                let wayland_parent = parent.map(|(id, _)| id.as_str());
+                if self.options.file_drag || wayland_parent.is_some() {
+                    gpu.drag = drag::Drag::new(&gpu.window, self.proxy.clone(), wayland_parent);
+                }
+                gpu
+            };
+            #[cfg(not(target_os = "linux"))]
+            let mut gpu = Gpu::new(Arc::new(event_loop.create_window(attributes)?))?;
             {
                 let mut ctx = AppContext {
                     backend: ContextBackend::Live {
@@ -1479,6 +1647,7 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
         self.gpu = None;
         self.composing = false;
         self.modifiers = ModifiersState::empty();
+        self.app.modifiers_changed(KeyModifiers::default());
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.gpu.as_ref().is_none_or(|g| g.window.id() != id) {
@@ -1803,7 +1972,6 @@ mod tests {
         shifted.modifiers.shift = true;
         assert!(!shifted.is_shortcut(Key::Character('k')));
     }
-
     /// Mirrors `Host` key routing with a real scene and an app that binds
     /// `Ctrl+Left`/`Ctrl+Right` to history navigation in both hooks.
     struct FileManager {
