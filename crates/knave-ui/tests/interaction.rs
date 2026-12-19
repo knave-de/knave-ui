@@ -3383,3 +3383,102 @@ fn display_list_build_error_converts_via_std_error() {
     let err = fail_transform().unwrap_err();
     assert!(err.to_string().contains("transform"));
 }
+#[test]
+fn scrolling_under_a_still_pointer_moves_hover_and_tooltip_to_the_revealed_row() {
+    let row = |id: u64, tip: &str| leaf(id, Widget::Button(format!("Row {id}"))).tooltip(tip);
+    let scroller = Element::new(1, Widget::Scroll)
+        .layout(Layout {
+            height: Length::Px(80.0),
+            ..Layout::default()
+        })
+        .children(vec![row(2, "first"), row(3, "second"), row(4, "third")]);
+    let mut s = scene(vec![scroller]);
+    s.event(Input::PointerMove([20.0, 20.0]));
+    assert!(s.interaction(ElementId(2)).unwrap().hovered);
+    s.event(Input::Scroll {
+        position: [20.0, 20.0],
+        delta: [0.0, 40.0],
+    });
+    let tooltips = |s: &mut Scene| {
+        s.display_list([400.0, 400.0], &mut Metrics)
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                DisplayCommand::Text { text, .. } if text.chars().all(char::is_lowercase) => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tooltips(&mut s), ["second"]);
+    assert!(!s.interaction(ElementId(2)).unwrap().hovered);
+    assert!(s.interaction(ElementId(3)).unwrap().hovered);
+    s.event(Input::PointerLeave);
+    assert!(tooltips(&mut s).is_empty());
+    assert!(!s.interaction(ElementId(3)).unwrap().hovered);
+}
+#[test]
+fn ellipsized_labels_are_not_reshaped_on_every_repaint() {
+    use std::{cell::Cell, rc::Rc};
+    struct Counting(Rc<Cell<u32>>);
+    impl TextMeasurer for Counting {
+        fn measure(&mut self, text: &str, style: &TextStyle, _: f32) -> TextLayout {
+            self.0.set(self.0.get() + 1);
+            TextLayout {
+                size: [text.chars().count() as f32 * 8.0, style.line_height],
+                ..Default::default()
+            }
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            self.0.set(self.0.get() + 1);
+            Metrics.measure_spans(spans, style, width)
+        }
+    }
+    let label = |id: u64| {
+        Element::new(id, Widget::Text("a long file name that cannot fit".into()))
+            .ellipsize(true)
+            .text_wrap(knave_ui::TextWrap::None)
+            .layout(
+                Layout::new()
+                    .width(Length::Px(80.0))
+                    .height(Length::Px(24.0)),
+            )
+    };
+    let mut s = Scene::new(
+        Element::new(0, Widget::Scroll)
+            .layout(Layout::new().height(Length::Px(60.0)))
+            .children(vec![label(1), label(2), label(3), label(4)]),
+    )
+    .unwrap();
+    let count = Rc::new(Cell::new(0));
+    let mut measurer = Counting(count.clone());
+    let first = s.display_list([200.0, 200.0], &mut measurer).clone();
+    let shown = |list: &knave_ui::DisplayList| {
+        list.commands
+            .iter()
+            .filter_map(|c| match c {
+                DisplayCommand::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(shown(&first).iter().all(|t| t.ends_with('…')));
+    s.event(Input::Scroll {
+        position: [10.0, 10.0],
+        delta: [0.0, 8.0],
+    });
+    s.event(Input::Scroll {
+        position: [10.0, 10.0],
+        delta: [0.0, -8.0],
+    });
+    count.set(0);
+    let again = s.display_list([200.0, 200.0], &mut measurer).clone();
+    assert_eq!(count.get(), 0, "repaint re-measured cached ellipsis text");
+    assert_eq!(shown(&again), shown(&first));
+}
