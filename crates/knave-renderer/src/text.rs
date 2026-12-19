@@ -7,8 +7,11 @@ use glyphon::{
 use knave_ui::{Rect, TextAlign, TextSpan, TextStyle, TextWrap, Transform2D};
 use unicode_segmentation::UnicodeSegmentation;
 
-const MAX_CACHED_LAYOUTS: usize = 128;
-const MAX_LAYOUT_CACHE_BYTES: usize = 4 * 1024 * 1024;
+// Each element can hold a measuring layout and a drawing layout, and ellipsis
+// adds candidates. A smaller budget makes every relayout of a full scene
+// reshape its text from scratch.
+const MAX_CACHED_LAYOUTS: usize = 4 * knave_ui::toolkit::MAX_ELEMENTS;
+const MAX_LAYOUT_CACHE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CACHED_TEXT_BYTES: usize = 16 * 1024;
 const MAX_TEXT_RENDERERS: usize = knave_ui::toolkit::MAX_ELEMENTS;
 const MAX_FRAME_TEXT_BYTES: usize = 512 * 1024;
@@ -344,20 +347,10 @@ impl TextPass {
         if text_bytes > MAX_CACHED_TEXT_BYTES || bytes > MAX_LAYOUT_CACHE_BYTES {
             return;
         }
-        while self.layouts.len() >= MAX_CACHED_LAYOUTS
+        if self.layouts.len() >= MAX_CACHED_LAYOUTS
             || self.layout_bytes.saturating_add(bytes) > MAX_LAYOUT_CACHE_BYTES
         {
-            let Some(oldest) = self
-                .layouts
-                .iter()
-                .min_by_key(|(_, layout)| layout.last_used)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
-            if let Some(layout) = self.layouts.remove(&oldest) {
-                self.layout_bytes = self.layout_bytes.saturating_sub(layout.bytes);
-            }
+            self.evict_layouts(None);
         }
         self.layout_bytes += bytes;
         self.layouts.insert(
@@ -371,6 +364,27 @@ impl TextPass {
         );
     }
 
+    /// Drop least recently used layouts down to three quarters of both budgets in
+    /// one sorted pass, so a full cache does not rescan itself on every insert.
+    fn evict_layouts(&mut self, keep: Option<&LayoutKey>) {
+        let mut by_age: Vec<_> = self
+            .layouts
+            .iter()
+            .filter(|(key, _)| Some(*key) != keep)
+            .map(|(key, layout)| (layout.last_used, key.clone()))
+            .collect();
+        by_age.sort_unstable_by_key(|(last_used, _)| *last_used);
+        for (_, key) in by_age {
+            if self.layouts.len() < MAX_CACHED_LAYOUTS * 3 / 4
+                && self.layout_bytes <= MAX_LAYOUT_CACHE_BYTES * 3 / 4
+            {
+                break;
+            }
+            if let Some(layout) = self.layouts.remove(&key) {
+                self.layout_bytes = self.layout_bytes.saturating_sub(layout.bytes);
+            }
+        }
+    }
     fn cache_measurement(&mut self, key: &LayoutKey, measured: knave_ui::toolkit::TextLayout) {
         let extra = std::mem::size_of_val(&measured).saturating_add(
             measured
@@ -388,18 +402,10 @@ impl TextPass {
         {
             return;
         }
-        while self.layout_bytes.saturating_add(extra) > MAX_LAYOUT_CACHE_BYTES {
-            let Some(oldest) = self
-                .layouts
-                .iter()
-                .filter(|(cached_key, _)| *cached_key != key)
-                .min_by_key(|(_, layout)| layout.last_used)
-                .map(|(key, _)| key.clone())
-            else {
+        if self.layout_bytes.saturating_add(extra) > MAX_LAYOUT_CACHE_BYTES {
+            self.evict_layouts(Some(key));
+            if self.layout_bytes.saturating_add(extra) > MAX_LAYOUT_CACHE_BYTES {
                 return;
-            };
-            if let Some(layout) = self.layouts.remove(&oldest) {
-                self.layout_bytes = self.layout_bytes.saturating_sub(layout.bytes);
             }
         }
         if let Some(layout) = self.layouts.get_mut(key) {
