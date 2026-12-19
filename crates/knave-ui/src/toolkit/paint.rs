@@ -10,6 +10,7 @@ impl Scene {
             return &self.list;
         }
         self.list.commands.clear();
+        self.ellipsis_cache.truncate(self.nodes.len());
         self.list.revision = self.list.revision.wrapping_add(1);
         self.list.clear_color = self
             .auxiliary_style("canvas")
@@ -258,7 +259,8 @@ impl Scene {
                     .as_ref()
                     .and_then(|c| c.outline)
                     .or_else(|| {
-                        state.drop_hovered.then_some(Border {
+                        // Lazy: resolving a theme variable for every painted element is costly.
+                        state.drop_hovered.then(|| Border {
                             color: self.theme_color("--accent").unwrap_or(style.focus),
                             width: 2.0,
                         })
@@ -368,7 +370,14 @@ impl Scene {
             Widget::Toast { label: value, .. } | Widget::Text(value) => {
                 let bounds = layout.insets().apply(b);
                 let value = if e.ellipsize {
-                    ellipsized_label(value, bounds, &style.text, text)
+                    ellipsized_label(
+                        &mut self.ellipsis_cache,
+                        i,
+                        value,
+                        bounds,
+                        &style.text,
+                        text,
+                    )
                 } else {
                     value.clone()
                 };
@@ -503,7 +512,14 @@ impl Scene {
                     text_area.height,
                 );
                 let label_text = if ellipsize {
-                    ellipsized_label(value, label_rect, &style.text, text)
+                    ellipsized_label(
+                        &mut self.ellipsis_cache,
+                        i,
+                        value,
+                        label_rect,
+                        &style.text,
+                        text,
+                    )
                 } else {
                     value.clone()
                 };
@@ -840,7 +856,14 @@ impl Scene {
         }
         if let Some(label) = label {
             let label = if ellipsize {
-                ellipsized_label(&label, text_area, &style.text, text)
+                ellipsized_label(
+                    &mut self.ellipsis_cache,
+                    i,
+                    &label,
+                    text_area,
+                    &style.text,
+                    text,
+                )
             } else {
                 label
             };
@@ -1136,7 +1159,46 @@ fn shape(list: &mut DisplayList, bounds: Rect, clip: Option<Rect>, paint: ShapeP
         clip,
     });
 }
+/// A node's last ellipsis result. Finding the cut point shapes several candidate
+/// strings, which is too costly to repeat for every label on every frame.
+#[derive(Clone)]
+pub(super) struct Ellipsis {
+    source: String,
+    size: [f32; 2],
+    style: TextStyle,
+    label: String,
+}
+
 fn ellipsized_label(
+    cache: &mut Vec<Option<Ellipsis>>,
+    index: usize,
+    value: &str,
+    bounds: Rect,
+    style: &TextStyle,
+    measurer: &mut dyn TextMeasurer,
+) -> String {
+    let size = [bounds.width, bounds.height];
+    if let Some(Some(hit)) = cache.get(index)
+        && hit.source == value
+        && hit.size == size
+        && hit.style == *style
+    {
+        return hit.label.clone();
+    }
+    let label = ellipsize(value, bounds, style, measurer);
+    if cache.len() <= index {
+        cache.resize(index + 1, None);
+    }
+    cache[index] = Some(Ellipsis {
+        source: value.to_owned(),
+        size,
+        style: style.clone(),
+        label: label.clone(),
+    });
+    label
+}
+
+fn ellipsize(
     value: &str,
     bounds: Rect,
     style: &TextStyle,

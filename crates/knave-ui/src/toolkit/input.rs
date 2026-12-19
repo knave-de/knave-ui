@@ -302,6 +302,10 @@ impl Scene {
     pub fn event(&mut self, input: Input) -> EventResult {
         let preserves_styles = matches!(&input, Input::Scroll { .. });
         let interaction_may_change = self.interaction_styles_may_change(&input);
+        // Snapshot style-relevant state so only affected subtrees lose cached styles.
+        // Motion that keeps the hover target and drives no capture or drag changes none.
+        let quiet_motion = matches!(input, Input::PointerMove(_)) && !interaction_may_change;
+        let style_keys = (!preserves_styles && !quiet_motion).then(|| self.style_keys());
         let previous_styles = (interaction_may_change
             && self.stylesheet.interaction_affects_layout())
         .then(|| self.interaction_style_snapshot());
@@ -329,6 +333,10 @@ impl Scene {
                 (None, true)
             }
             Input::Scroll { position, delta } => {
+                if position.iter().all(|v| v.is_finite()) {
+                    self.pointer = position;
+                    self.pointer_inside = true;
+                }
                 self.scroll_at(position, if delta[1] != 0.0 { delta[1] } else { delta[0] })
             }
             Input::Key {
@@ -434,8 +442,8 @@ impl Scene {
             }
             _ => {}
         }
-        if !preserves_styles {
-            self.clear_style_cache();
+        if let Some(keys) = style_keys {
+            self.invalidate_changed_styles(&keys);
         }
         if let Some(previous_styles) = previous_styles {
             self.finish_interaction_style_change(previous_styles);
@@ -470,6 +478,33 @@ impl Scene {
                 return Some(node.element.id);
             }
             i = node.parent?;
+        }
+    }
+    /// Content can move under a still pointer (scrolling, reflow). Re-resolve hover
+    /// against the new layout so highlights and tooltips follow the pointer.
+    pub(super) fn refresh_hover_after_layout(&mut self) {
+        if !self.pointer_inside
+            || self.menu.is_some()
+            || self.capture.is_some()
+            || self.drag.is_some()
+        {
+            return;
+        }
+        let next = self.hit_test(self.pointer);
+        if next == self.hover {
+            return;
+        }
+        let changed = [self.hover, next]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.indices.get(&id).copied())
+            .collect();
+        self.hover = next;
+        self.paint_dirty = true;
+        if self.stylesheet.interaction_affects_layout() {
+            self.invalidate_layout();
+        } else {
+            self.invalidate_styles_below(changed);
         }
     }
     fn update_hover(&mut self, p: [f32; 2]) {

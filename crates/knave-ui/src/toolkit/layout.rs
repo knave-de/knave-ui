@@ -98,6 +98,7 @@ impl Scene {
         self.paint_dirty = true;
         self.stats.layouts += 1;
         self.refresh_drag_target_after_layout();
+        self.refresh_hover_after_layout();
         self.update_menu_bounds();
     }
     fn measure_node(&mut self, i: usize, width: f32, text: &mut dyn TextMeasurer) -> [f32; 2] {
