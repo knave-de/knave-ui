@@ -27,3 +27,10 @@ smithay-clipboard = "0.7"
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs", "event"] }
 zbus = "5.19"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+tempfile = "3"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+x11rb = "0.13"

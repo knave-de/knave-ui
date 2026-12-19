@@ -1133,14 +1133,21 @@ name = "knave-app"
 version = "0.0.2"
 dependencies = [
  "arboard",
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.1",
  "knave-renderer",
  "knave-ui",
  "log",
  "pollster",
  "rustix 1.1.5",
  "smithay-clipboard",
+ "tempfile",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wgpu",
  "winit",
+ "x11rb",
  "zbus",
 ]
 
