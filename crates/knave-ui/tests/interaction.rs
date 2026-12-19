@@ -2555,6 +2555,64 @@ fn color_picker_keyboard_updates_typed_color_and_swatch() {
 }
 
 #[test]
+fn context_menu_fits_its_rows_and_right_aligns_shortcut_hints() {
+    let mut items = vec![
+        MenuItem::option(1, "Open\tCtrl+O"),
+        MenuItem::option(2, "A much longer action label\tShift+Delete"),
+        MenuItem::Separator,
+    ];
+    items.extend((3..13).map(|id| MenuItem::option(id, format!("Item {id}"))));
+    let mut s = scene(vec![Element::new(
+        1,
+        Widget::ContextMenu {
+            label: "Context target".into(),
+            items,
+        },
+    )]);
+    s.set_focus(Some(ElementId(1))).unwrap();
+    s.event(Input::Key {
+        key: Key::ContextMenu,
+        pressed: true,
+        repeat: false,
+        modifiers: KeyModifiers::default(),
+    });
+    let list = s.display_list([800.0, 600.0], &mut Metrics).clone();
+    let text = |label: &str| {
+        list.commands
+            .iter()
+            .find_map(|c| match c {
+                DisplayCommand::Text {
+                    text,
+                    bounds,
+                    style,
+                    ..
+                } if text == label => Some((*bounds, style.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{label} is not painted"))
+    };
+    let (open, open_style) = text("Open");
+    let (hint, hint_style) = text("Ctrl+O");
+    assert_eq!(open_style.align, knave_ui::TextAlign::Start);
+    assert_eq!(hint_style.align, knave_ui::TextAlign::End);
+    assert!(hint_style.color.alpha < open_style.color.alpha);
+    assert_eq!(open, hint);
+    // The longest label and its hint fit side by side, with room between them.
+    let needed = ("A much longer action label".len() + "Shift+Delete".len()) as f32 * 8.0;
+    assert!(open.width >= needed + 20.0, "{} < {needed}", open.width);
+    // Every row is visible: the menu no longer stops at a fixed height.
+    let (last, _) = text("Item 12");
+    let (first, _) = text("Open");
+    assert!(last.y > first.y);
+    let clip = list.commands.iter().find_map(|c| match c {
+        DisplayCommand::Text { text, clip, .. } if text == "Item 12" => *clip,
+        _ => None,
+    });
+    let clip = clip.unwrap();
+    assert!(last.y + last.height <= clip.y + clip.height + 0.5);
+}
+
+#[test]
 fn context_menu_keyboard_skips_disabled_options_and_restores_owner_focus() {
     let mut s = scene(vec![Element::new(
         1,
