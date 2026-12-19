@@ -302,6 +302,10 @@ impl Scene {
     pub fn event(&mut self, input: Input) -> EventResult {
         let preserves_styles = matches!(&input, Input::Scroll { .. });
         let interaction_may_change = self.interaction_styles_may_change(&input);
+        // Snapshot style-relevant state so only affected subtrees lose cached styles.
+        // Motion that keeps the hover target and drives no capture or drag changes none.
+        let quiet_motion = matches!(input, Input::PointerMove(_)) && !interaction_may_change;
+        let style_keys = (!preserves_styles && !quiet_motion).then(|| self.style_keys());
         let previous_styles = (interaction_may_change
             && self.stylesheet.interaction_affects_layout())
         .then(|| self.interaction_style_snapshot());
@@ -329,6 +333,10 @@ impl Scene {
                 (None, true)
             }
             Input::Scroll { position, delta } => {
+                if position.iter().all(|v| v.is_finite()) {
+                    self.pointer = position;
+                    self.pointer_inside = true;
+                }
                 self.scroll_at(position, if delta[1] != 0.0 { delta[1] } else { delta[0] })
             }
             Input::Key {
@@ -434,8 +442,8 @@ impl Scene {
             }
             _ => {}
         }
-        if !preserves_styles {
-            self.clear_style_cache();
+        if let Some(keys) = style_keys {
+            self.invalidate_changed_styles(&keys);
         }
         if let Some(previous_styles) = previous_styles {
             self.finish_interaction_style_change(previous_styles);
@@ -470,6 +478,33 @@ impl Scene {
                 return Some(node.element.id);
             }
             i = node.parent?;
+        }
+    }
+    /// Content can move under a still pointer (scrolling, reflow). Re-resolve hover
+    /// against the new layout so highlights and tooltips follow the pointer.
+    pub(super) fn refresh_hover_after_layout(&mut self) {
+        if !self.pointer_inside
+            || self.menu.is_some()
+            || self.capture.is_some()
+            || self.drag.is_some()
+        {
+            return;
+        }
+        let next = self.hit_test(self.pointer);
+        if next == self.hover {
+            return;
+        }
+        let changed = [self.hover, next]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| self.indices.get(&id).copied())
+            .collect();
+        self.hover = next;
+        self.paint_dirty = true;
+        if self.stylesheet.interaction_affects_layout() {
+            self.invalidate_layout();
+        } else {
+            self.invalidate_styles_below(changed);
         }
     }
     fn update_hover(&mut self, p: [f32; 2]) {
@@ -813,6 +848,7 @@ impl Scene {
                     pressed: None,
                     scroll: 0.0,
                     bounds: Rect::default(),
+                    content_width: 0.0,
                 });
                 self.update_menu_bounds();
                 self.reveal_menu();
@@ -827,6 +863,7 @@ impl Scene {
                     pressed: None,
                     scroll: 0.0,
                     bounds: Rect::default(),
+                    content_width: 0.0,
                 });
                 self.update_menu_bounds();
                 None
@@ -1422,8 +1459,13 @@ impl Scene {
             let anchor = m
                 .anchor
                 .map_or(anchor, |p| Rect::new(p[0], p[1], 180.0, 0.0));
-            let h = total.min(280.0).min(self.viewport.height);
-            let w = anchor.width.max(180.0).min(self.viewport.width);
+            // Show every row when the window allows it; scroll only when it doesn't.
+            let h = total.min(self.viewport.height);
+            let w = anchor
+                .width
+                .max(180.0)
+                .max(m.content_width)
+                .min(self.viewport.width);
             let y = if anchor.y + anchor.height + h <= self.viewport.height {
                 anchor.y + anchor.height
             } else {
@@ -1442,14 +1484,16 @@ impl Scene {
         self.menu
             .as_ref()
             .and_then(|m| self.nodes[self.indices[&m.owner]].element.widget.menu())
-            .map_or(0.0, |items| items.iter().map(row_height).sum())
+            .map_or(0.0, |items| {
+                items.iter().map(row_height).sum::<f32>() + 2.0 * MENU_INSET
+            })
     }
     fn menu_item_at(&self, p: [f32; 2]) -> Option<usize> {
         let menu = self.menu.as_ref()?;
         if !contains(menu.bounds, p) {
             return None;
         }
-        let mut y = menu.bounds.y - menu.scroll;
+        let mut y = menu.bounds.y + MENU_INSET - menu.scroll;
         for (i, item) in self.nodes[self.indices[&menu.owner]]
             .element
             .widget
@@ -1541,7 +1585,7 @@ impl Scene {
             .widget
             .menu()
             .unwrap();
-        let top: f32 = items[..index].iter().map(row_height).sum();
+        let top: f32 = MENU_INSET + items[..index].iter().map(row_height).sum::<f32>();
         let bottom = top + row_height(&items[index]);
         let m = self.menu.as_mut().unwrap();
         if top < m.scroll {
@@ -1551,6 +1595,8 @@ impl Scene {
         }
     }
 }
+/// Vertical padding above the first and below the last menu row.
+pub(super) const MENU_INSET: f32 = 4.0;
 pub(super) fn row_height(item: &MenuItem) -> f32 {
     if matches!(item, MenuItem::Separator) {
         10.0

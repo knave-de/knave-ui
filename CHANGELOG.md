@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `Application::shortcut` in `knave-app`, called for every key before the retained scene, so app-wide shortcuts (for example `Ctrl+Left`/`Ctrl+Right` history navigation) keep working while a focused table or text field would otherwise consume them. Returning `true` skips the scene, `key_event`, and text insertion.
+
 ## [0.0.2] - 2026-12-14
 
 ### Added

@@ -125,6 +125,9 @@ pub struct ComputedStyle {
     /// Optional generated text content (for example `checkbox-mark { content: "x"; }`).
     pub content: Option<String>,
     pub(super) width_explicit: bool,
+    /// Custom properties in scope for this element: inherited plus its own.
+    /// Shared with descendants so each element resolves `var()` without rematching ancestors.
+    pub(super) vars: std::sync::Arc<std::collections::BTreeMap<String, String>>,
     pub(super) height_explicit: bool,
     pub(super) padding_explicit: bool,
 }
@@ -136,6 +139,7 @@ impl From<&Element> for ComputedStyle {
         borders.bottom.width = element.layout.border_edges.bottom;
         borders.left.width = element.layout.border_edges.left;
         Self {
+            vars: Default::default(),
             style: element.style.clone(),
             borders,
             outline: None,
@@ -460,6 +464,7 @@ impl Stylesheet {
                 let value = resolve_vars(raw, &vars, 0)?;
                 apply_decl(
                     &mut ComputedStyle {
+                        vars: Default::default(),
                         style: Style::default(),
                         borders: empty_borders(),
                         outline: None,
@@ -1096,9 +1101,11 @@ pub(super) fn compute(
     let index = *scene.indices.get(&id)?;
     let node = &scene.nodes[index];
     let mut result = ComputedStyle::from(&node.element);
+    let mut vars = std::sync::Arc::default();
     if let Some(parent) = node.parent {
         let parent_id = scene.nodes[parent].element.id;
         let inherited = scene.computed_style(parent_id)?;
+        vars = inherited.vars.clone();
         let defaults = crate::TextStyle::default();
         if result.style.text.color == defaults.color {
             result.style.text.color = inherited.style.text.color;
@@ -1145,10 +1152,9 @@ pub(super) fn compute(
             }
         }
     }
-    let mut vars = inherited_vars(scene, index, state);
     for (name, (_, _, value)) in &declarations {
         if name.starts_with("--") {
-            vars.insert(name.clone(), value.clone());
+            std::sync::Arc::make_mut(&mut vars).insert(name.clone(), value.clone());
         }
     }
     for (name, (_, order, raw)) in declarations {
@@ -1167,10 +1173,12 @@ pub(super) fn compute(
         let value = resolve_vars(&raw, &vars, 0).ok()?;
         apply_decl(&mut result, &name, &value).ok()?;
     }
+    result.vars = vars;
     Some(result)
 }
 pub(super) fn auxiliary(scene: &Scene, kind: &str) -> ComputedStyle {
     let mut result = ComputedStyle {
+        vars: Default::default(),
         style: Style::default(),
         borders: empty_borders(),
         outline: None,
@@ -1237,53 +1245,38 @@ pub(super) fn auxiliary(scene: &Scene, kind: &str) -> ComputedStyle {
     result
 }
 pub(super) fn theme_color(scene: &Scene, name: &str) -> Option<Color> {
-    let vars = inherited_vars(scene, 0, InteractionState::default());
+    let vars = scope_vars(scene, 0, InteractionState::default());
     let value = resolve_vars(&format!("var({name})"), &vars, 0).ok()?;
     parse_color(&value).ok()
 }
 pub(super) fn theme_value(scene: &Scene, name: &str) -> Option<String> {
-    let vars = inherited_vars(scene, 0, InteractionState::default());
+    let vars = scope_vars(scene, 0, InteractionState::default());
     resolve_vars(&format!("var({name})"), &vars, 0).ok()
 }
-fn inherited_vars(
+/// Custom properties in scope at `index` under `state`, from the style cache when possible.
+fn scope_vars(
     scene: &Scene,
     index: usize,
     state: InteractionState,
-) -> std::collections::BTreeMap<String, String> {
-    let mut values = scene.nodes[index]
-        .parent
-        .map_or_else(std::collections::BTreeMap::new, |p| {
-            inherited_vars(
-                scene,
-                p,
-                scene
-                    .interaction(scene.nodes[p].element.id)
-                    .unwrap_or_default(),
-            )
-        });
-    let mut cascaded =
-        std::collections::BTreeMap::<String, ((u16, u16, u16, u16), usize, String)>::new();
-    for rule in &scene.stylesheet.rules {
-        for selector in &rule.selectors {
-            if selector_matches(scene, index, state, selector) {
-                for (name, value) in &rule.declarations {
-                    if name.starts_with("--") {
-                        let key = (cascade_specificity(rule, selector), rule.order);
-                        if cascaded
-                            .get(name)
-                            .is_none_or(|(spec, order, _)| key > (*spec, *order))
-                        {
-                            cascaded.insert(name.clone(), (key.0, key.1, value.clone()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    for (name, (_, _, value)) in cascaded {
-        values.insert(name, value);
-    }
-    values
+) -> std::sync::Arc<std::collections::BTreeMap<String, String>> {
+    scene
+        .computed_style_for(scene.nodes[index].element.id, state)
+        .map(|style| style.vars)
+        .unwrap_or_default()
+}
+/// Element-derived pseudo-class states that do not live in [`InteractionState`].
+pub(super) fn element_state_bits(element: &Element) -> u8 {
+    ["checked", "indeterminate", "expanded", "invalid", "busy"]
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (bit, name)| {
+            bits | (u8::from(state_matches(
+                element,
+                InteractionState::default(),
+                name,
+                false,
+            )) << bit)
+        })
 }
 fn state_matches(element: &Element, state: InteractionState, name: &str, is_root: bool) -> bool {
     match name {
@@ -1491,10 +1484,10 @@ pub(super) fn part_style(
     let owner_state = scene
         .interaction(scene.nodes[owner].element.id)
         .unwrap_or_default();
-    let mut vars = inherited_vars(scene, owner, owner_state);
+    let mut vars = scope_vars(scene, owner, owner_state);
     for (name, (_, _, value)) in &declarations {
         if name.starts_with("--") {
-            vars.insert(name.clone(), value.clone());
+            std::sync::Arc::make_mut(&mut vars).insert(name.clone(), value.clone());
         }
     }
     let mut result = ComputedStyle::from(&scene.nodes[owner].element);
@@ -2439,6 +2432,65 @@ mod tests {
             scene.computed_style(ElementId(3)).unwrap().style.text.color,
             Color::rgba(0x44, 0x55, 0x66, 255)
         );
+    }
+    #[test]
+    fn hover_invalidates_only_changed_subtrees_but_keeps_descendants_correct() {
+        use crate::toolkit::TextLayout;
+        let row = |id: u64| {
+            Element::new(id, Widget::Button(String::new()))
+                .layout(
+                    Layout::new()
+                        .width(Length::Px(100.0))
+                        .height(Length::Px(40.0)),
+                )
+                .children(vec![Element::new(id + 1, Widget::Text("Child".into()))])
+        };
+        let root = Element::new(1, Widget::Panel).children(vec![row(10), row(20)]);
+        let mut scene = Scene::new(root).unwrap();
+        scene
+            .set_stylesheet("text { color: #112233; } button:hover text { color: #445566; }")
+            .unwrap();
+        struct Fixed;
+        impl crate::toolkit::TextMeasurer for Fixed {
+            fn measure(&mut self, text: &str, _: &crate::TextStyle, _: f32) -> TextLayout {
+                TextLayout {
+                    size: [text.len() as f32 * 8.0, 16.0],
+                    ..Default::default()
+                }
+            }
+            fn measure_spans(
+                &mut self,
+                spans: &[crate::TextSpan],
+                _: &crate::TextStyle,
+                _: f32,
+            ) -> TextLayout {
+                let len: usize = spans.iter().map(|s| s.text.len()).sum();
+                TextLayout {
+                    size: [len as f32 * 8.0, 16.0],
+                    ..Default::default()
+                }
+            }
+        }
+        scene.layout([400.0, 400.0], &mut Fixed);
+        let color = |scene: &Scene, id| {
+            scene
+                .computed_style(ElementId(id))
+                .unwrap()
+                .style
+                .text
+                .color
+        };
+        let normal = Color::rgba(0x11, 0x22, 0x33, 255);
+        let hovered = Color::rgba(0x44, 0x55, 0x66, 255);
+        let first = scene.nodes[scene.indices[&ElementId(10)]].bounds;
+        let second = scene.nodes[scene.indices[&ElementId(20)]].bounds;
+        assert_eq!((color(&scene, 11), color(&scene, 21)), (normal, normal));
+        scene.event(Input::PointerMove([first.x + 5.0, first.y + 5.0]));
+        assert_eq!((color(&scene, 11), color(&scene, 21)), (hovered, normal));
+        scene.event(Input::PointerMove([second.x + 5.0, second.y + 5.0]));
+        assert_eq!((color(&scene, 11), color(&scene, 21)), (normal, hovered));
+        scene.event(Input::PointerLeave);
+        assert_eq!((color(&scene, 11), color(&scene, 21)), (normal, normal));
     }
     #[test]
     fn rejects_variable_cycles_and_malformed_values() {

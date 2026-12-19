@@ -10,6 +10,7 @@ impl Scene {
             return &self.list;
         }
         self.list.commands.clear();
+        self.ellipsis_cache.truncate(self.nodes.len());
         self.list.revision = self.list.revision.wrapping_add(1);
         self.list.clear_color = self
             .auxiliary_style("canvas")
@@ -64,7 +65,7 @@ impl Scene {
             self.list.commands.push(DisplayCommand::EndOpacity);
         }
         self.overlay_start = overlay_start.unwrap_or(self.list.commands.len());
-        self.paint_menu();
+        self.paint_menu(text);
         Self::paint_drag_ghost(self, text);
         if self.menu.is_none()
             && self.capture.is_none()
@@ -72,17 +73,18 @@ impl Scene {
         {
             let node = &self.nodes[self.indices[&id]];
             if let Some(label) = &node.element.tooltip {
-                let w = 280.0f32.min(self.viewport.width);
+                let max_w = 280.0f32.min(self.viewport.width);
                 let tooltip = self.auxiliary_style("tooltip");
                 let mut tooltip_style = tooltip.style.text.clone();
                 tooltip_style.wrap = TextWrap::WordOrGlyph;
                 let inset_x = tooltip.padding.horizontal();
                 let inset_y = tooltip.padding.vertical();
-                let h = (text
-                    .measure(label, &tooltip_style, (w - inset_x).max(1.0))
-                    .size[1]
-                    + inset_y)
-                    .min(self.viewport.height);
+                // Short labels get a box that fits them; long ones wrap at the limit.
+                let size = text
+                    .measure(label, &tooltip_style, (max_w - inset_x).max(1.0))
+                    .size;
+                let w = (size[0].ceil() + inset_x).min(max_w);
+                let h = (size[1] + inset_y).min(self.viewport.height);
                 let b = Rect::new(
                     node.bounds.x.clamp(0.0, (self.viewport.width - w).max(0.0)),
                     (node.bounds.y + node.bounds.height + 6.0)
@@ -258,7 +260,8 @@ impl Scene {
                     .as_ref()
                     .and_then(|c| c.outline)
                     .or_else(|| {
-                        state.drop_hovered.then_some(Border {
+                        // Lazy: resolving a theme variable for every painted element is costly.
+                        state.drop_hovered.then(|| Border {
                             color: self.theme_color("--accent").unwrap_or(style.focus),
                             width: 2.0,
                         })
@@ -368,7 +371,14 @@ impl Scene {
             Widget::Toast { label: value, .. } | Widget::Text(value) => {
                 let bounds = layout.insets().apply(b);
                 let value = if e.ellipsize {
-                    ellipsized_label(value, bounds, &style.text, text)
+                    ellipsized_label(
+                        &mut self.ellipsis_cache,
+                        i,
+                        value,
+                        bounds,
+                        &style.text,
+                        text,
+                    )
                 } else {
                     value.clone()
                 };
@@ -503,7 +513,14 @@ impl Scene {
                     text_area.height,
                 );
                 let label_text = if ellipsize {
-                    ellipsized_label(value, label_rect, &style.text, text)
+                    ellipsized_label(
+                        &mut self.ellipsis_cache,
+                        i,
+                        value,
+                        label_rect,
+                        &style.text,
+                        text,
+                    )
                 } else {
                     value.clone()
                 };
@@ -840,7 +857,14 @@ impl Scene {
         }
         if let Some(label) = label {
             let label = if ellipsize {
-                ellipsized_label(&label, text_area, &style.text, text)
+                ellipsized_label(
+                    &mut self.ellipsis_cache,
+                    i,
+                    &label,
+                    text_area,
+                    &style.text,
+                    text,
+                )
             } else {
                 label
             };
@@ -861,7 +885,8 @@ impl Scene {
             shape(&mut self.list, b, clip, paint);
         }
     }
-    fn paint_menu(&mut self) {
+    fn paint_menu(&mut self, text: &mut dyn TextMeasurer) {
+        self.fit_menu_width(text);
         let Some(menu) = &self.menu else {
             return;
         };
@@ -936,7 +961,7 @@ impl Scene {
             }
             return;
         };
-        let mut y = b.y - menu.scroll;
+        let mut y = b.y + super::input::MENU_INSET - menu.scroll;
         // Row backgrounds precede labels; rows are disjoint and clipped to the menu.
         let mut labels = Vec::new();
         for (index, item) in items.iter().enumerate() {
@@ -993,20 +1018,41 @@ impl Scene {
                             .background
                             .clone()
                             .unwrap_or_else(|| ShapePaint::fill(Color::rgba(0, 0, 0, 0)));
-                        let paint =
+                        let mut paint =
                             part_background(self, owner, "menu-item", state, &base, default);
-                        shape(&mut self.list, row, clip, paint);
+                        if paint.radii == CornerRadii::default() {
+                            paint.radii = CornerRadii::uniform(6.0);
+                        }
+                        let inset = Rect::new(
+                            row.x + MENU_ROW_INSET,
+                            row.y,
+                            (row.width - 2.0 * MENU_ROW_INSET).max(0.0),
+                            row.height,
+                        );
+                        shape(&mut self.list, inset, clip, paint);
                     }
                     let mut text = part.map_or(base.text, |part| part.text_style());
                     text.wrap = TextWrap::None;
                     if !enabled {
                         text.color.alpha = ((u16::from(text.color.alpha) * 100 + 127) / 255) as u8;
                     }
-                    labels.push((
-                        Rect::new(row.x + 10.0, row.y, row.width - 20.0, row.height),
-                        label.clone(),
-                        text,
-                    ));
+                    // A tab separates the label from a right-aligned, muted shortcut hint.
+                    let (title, hint) = label.split_once('\t').unwrap_or((label, ""));
+                    let inner = Rect::new(
+                        row.x + MENU_TEXT_INSET,
+                        row.y,
+                        (row.width - 2.0 * MENU_TEXT_INSET).max(0.0),
+                        row.height,
+                    );
+                    text.align = crate::TextAlign::Start;
+                    if !hint.is_empty() {
+                        let mut muted = text.clone();
+                        muted.align = crate::TextAlign::End;
+                        muted.color.alpha =
+                            ((u16::from(muted.color.alpha) * 150 + 127) / 255) as u8;
+                        labels.push((inner, hint.trim().to_owned(), muted));
+                    }
+                    labels.push((inner, title.trim_end().to_owned(), text));
                 }
             }
         }
@@ -1015,6 +1061,48 @@ impl Scene {
         }
         if grouped {
             self.list.commands.push(DisplayCommand::EndOpacity);
+        }
+    }
+}
+/// Horizontal inset of a highlighted menu row inside the menu surface.
+const MENU_ROW_INSET: f32 = 4.0;
+/// Horizontal inset of menu labels and shortcut hints inside the menu surface.
+const MENU_TEXT_INSET: f32 = 14.0;
+/// Minimum space between a menu label and its shortcut hint.
+const MENU_HINT_GAP: f32 = 28.0;
+impl Scene {
+    /// Widen an open menu to fit its longest label and shortcut hint.
+    fn fit_menu_width(&mut self, text: &mut dyn TextMeasurer) {
+        let Some(menu) = &self.menu else {
+            return;
+        };
+        let owner = &self.nodes[self.indices[&menu.owner]];
+        let Some(items) = owner.element.widget.menu() else {
+            return;
+        };
+        let mut style = self
+            .computed_style_for(owner.element.id, InteractionState::default())
+            .unwrap_or_else(|| ComputedStyle::from(&owner.element))
+            .style
+            .text;
+        style.wrap = TextWrap::None;
+        let mut width: f32 = 0.0;
+        for item in items {
+            if let MenuItem::Option { label, .. } = item {
+                let (title, hint) = label.split_once('\t').unwrap_or((label, ""));
+                let mut w = text.measure(title.trim_end(), &style, f32::MAX).size[0];
+                if !hint.trim().is_empty() {
+                    w += MENU_HINT_GAP + text.measure(hint.trim(), &style, f32::MAX).size[0];
+                }
+                width = width.max(w);
+            }
+        }
+        let width = (width + 2.0 * MENU_TEXT_INSET).ceil();
+        if self.menu.as_ref().is_some_and(|m| m.content_width != width) {
+            if let Some(m) = &mut self.menu {
+                m.content_width = width;
+            }
+            self.update_menu_bounds();
         }
     }
 }
@@ -1136,7 +1224,46 @@ fn shape(list: &mut DisplayList, bounds: Rect, clip: Option<Rect>, paint: ShapeP
         clip,
     });
 }
+/// A node's last ellipsis result. Finding the cut point shapes several candidate
+/// strings, which is too costly to repeat for every label on every frame.
+#[derive(Clone)]
+pub(super) struct Ellipsis {
+    source: String,
+    size: [f32; 2],
+    style: TextStyle,
+    label: String,
+}
+
 fn ellipsized_label(
+    cache: &mut Vec<Option<Ellipsis>>,
+    index: usize,
+    value: &str,
+    bounds: Rect,
+    style: &TextStyle,
+    measurer: &mut dyn TextMeasurer,
+) -> String {
+    let size = [bounds.width, bounds.height];
+    if let Some(Some(hit)) = cache.get(index)
+        && hit.source == value
+        && hit.size == size
+        && hit.style == *style
+    {
+        return hit.label.clone();
+    }
+    let label = ellipsize(value, bounds, style, measurer);
+    if cache.len() <= index {
+        cache.resize(index + 1, None);
+    }
+    cache[index] = Some(Ellipsis {
+        source: value.to_owned(),
+        size,
+        style: style.clone(),
+        label: label.clone(),
+    });
+    label
+}
+
+fn ellipsize(
     value: &str,
     bounds: Rect,
     style: &TextStyle,

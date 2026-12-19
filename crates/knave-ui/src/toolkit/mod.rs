@@ -88,6 +88,8 @@ struct MenuState {
     pressed: Option<usize>,
     scroll: f32,
     bounds: Rect,
+    /// Widest row (label, shortcut and padding), measured at paint time.
+    content_width: f32,
 }
 
 /// Owns scene structure, widget values and input state. Storage is bounded by `MAX_ELEMENTS`.
@@ -96,6 +98,8 @@ pub struct Scene {
     theme_policy: ThemePolicy,
     stylesheet: Stylesheet,
     style_cache: Mutex<Vec<Option<(InteractionState, ComputedStyle)>>>,
+    /// Per-node ellipsis results, reused while text, box size and style are unchanged.
+    ellipsis_cache: Vec<Option<paint::Ellipsis>>,
     stylesheet_override: String,
     desktop_stylesheet: String,
     user_theme_stylesheet: String,
@@ -293,6 +297,48 @@ impl Scene {
         cache[index] = Some((state, style.clone()));
         Some(style)
     }
+    /// Per-node inputs to CSS state matching that input handling can change.
+    /// The flag is scene-wide state that CSS reads (keyboard focus visibility).
+    pub(super) fn style_keys(&self) -> (bool, Vec<(InteractionState, u8)>) {
+        let nodes = self
+            .nodes
+            .iter()
+            .map(|node| {
+                (
+                    self.interaction(node.element.id).unwrap_or_default(),
+                    css::element_state_bits(&node.element),
+                )
+            })
+            .collect();
+        (self.focus_visible, nodes)
+    }
+    /// Drop cached styles for nodes whose state changed and for their descendants,
+    /// whose descendant selectors and inherited properties depend on that state.
+    pub(super) fn invalidate_changed_styles(&self, before: &(bool, Vec<(InteractionState, u8)>)) {
+        let (focus_visible, before) = before;
+        if *focus_visible != self.focus_visible || before.len() != self.nodes.len() {
+            self.clear_style_cache();
+            return;
+        }
+        let (_, after) = self.style_keys();
+        let stack: Vec<usize> = (0..after.len())
+            .filter(|&i| after[i] != before[i])
+            .collect();
+        if stack.is_empty() {
+            return;
+        }
+        self.invalidate_styles_below(stack);
+    }
+    /// Drop cached styles for `roots` and all of their descendants.
+    pub(super) fn invalidate_styles_below(&self, mut stack: Vec<usize>) {
+        let mut cache = self.style_cache.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(i) = stack.pop() {
+            if let Some(entry) = cache.get_mut(i) {
+                *entry = None;
+            }
+            stack.extend_from_slice(&self.nodes[i].children);
+        }
+    }
     pub(super) fn clear_style_cache(&self) {
         self.style_cache
             .lock()
@@ -378,6 +424,7 @@ impl Scene {
             stylesheet: Stylesheet::for_theme(Theme::Dark, "", "")
                 .expect("bundled dark stylesheet is valid"),
             style_cache: Mutex::new(Vec::new()),
+            ellipsis_cache: Vec::new(),
             stylesheet_override: String::new(),
             desktop_stylesheet: String::new(),
             user_theme_stylesheet: String::new(),
