@@ -3854,3 +3854,143 @@ fn overflowing_centered_and_end_aligned_single_line_inputs_use_start_alignment()
     assert_eq!(short_style.align, knave_ui::TextAlign::Center);
     assert_eq!(short_bounds.x, short_clip.x);
 }
+
+#[test]
+fn multiline_selection_does_not_stretch_centered_breaks_or_soft_wraps_to_right_edge() {
+    struct MultilineMetrics;
+    impl TextMeasurer for MultilineMetrics {
+        fn measure(&mut self, text: &str, style: &TextStyle, width: f32) -> TextLayout {
+            let mut carets = Vec::new();
+            let mut y = 0.0;
+            for (line_start, line) in split_lines(text, width) {
+                let line_w = line.chars().count() as f32 * 8.0;
+                let shift = match style.align {
+                    knave_ui::TextAlign::Center => (width - line_w) * 0.5,
+                    knave_ui::TextAlign::End => width - line_w,
+                    _ => 0.0,
+                };
+                for (n, (rel, _)) in line.char_indices().enumerate() {
+                    carets.push(Caret {
+                        byte: line_start + rel,
+                        x: shift + n as f32 * 8.0,
+                        y,
+                        height: style.line_height,
+                    });
+                }
+                carets.push(Caret {
+                    byte: line_start + line.len(),
+                    x: shift + line_w,
+                    y,
+                    height: style.line_height,
+                });
+                y += style.line_height;
+            }
+            carets.sort_by_key(|c| c.byte);
+            carets.dedup_by_key(|c| c.byte);
+            TextLayout {
+                size: [width, y],
+                carets,
+            }
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            self.measure(
+                &spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+                style,
+                width,
+            )
+        }
+    }
+    fn split_lines(text: &str, _width: f32) -> Vec<(usize, &str)> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        for chunk in text.split('\n') {
+            if chunk.len() > 20 && !chunk.contains('\n') {
+                // Simulate a single soft wrap at byte 20.
+                out.push((start, &chunk[..20]));
+                out.push((start + 20, &chunk[20..]));
+            } else {
+                out.push((start, chunk));
+            }
+            start += chunk.len() + 1;
+        }
+        out
+    }
+
+    let sel_color = knave_ui::Color::rgba(0x22, 0x44, 0x66, 255);
+    let selection_rects = |s: &mut Scene| {
+        let list = s.display_list([400.0, 300.0], &mut MultilineMetrics);
+        list.commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DisplayCommand::Shape { bounds, paint, .. } if paint.fill == Some(sel_color) => {
+                    Some(*bounds)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Centered multiline with a hard line break: first line ("hi" = 16px wide in 380px area)
+    // must not stretch to the right edge.
+    let mut hard = TextEdit::multiline("hi\nsecond").unwrap();
+    hard.select_all();
+    let mut s = Scene::new(Element::new(1, Widget::TextInput(hard)).layout(Layout {
+        width: Length::Px(400.0),
+        height: Length::Px(100.0),
+        ..Layout::default()
+    }))
+    .unwrap();
+    s.set_stylesheet(
+        "text-input { padding: 8px; text-align: center; } text-selection { background: #224466; }",
+    )
+    .unwrap();
+    s.layout([400.0, 300.0], &mut MultilineMetrics);
+    let rects = selection_rects(&mut s);
+    assert_eq!(rects.len(), 2, "expected one merged rect per line");
+    assert!(
+        rects[0].width < 40.0,
+        "centered hard break must not stretch to right edge: {:?}",
+        rects[0]
+    );
+
+    // Start-aligned multiline with a hard line break keeps full-width line selection.
+    s.set_stylesheet(
+        "text-input { padding: 8px; text-align: start; } text-selection { background: #224466; }",
+    )
+    .unwrap();
+    s.layout([400.0, 300.0], &mut MultilineMetrics);
+    let rects = selection_rects(&mut s);
+    assert_eq!(rects.len(), 2);
+    assert!(
+        rects[0].width > 300.0,
+        "start-aligned hard break should extend to text area width: {:?}",
+        rects[0]
+    );
+
+    // Soft-wrapped line (no '\n') must hug the glyphs even when start-aligned.
+    let mut soft = TextEdit::multiline("01234567890123456789abcdefgh").unwrap();
+    soft.select_all();
+    let mut s = Scene::new(Element::new(1, Widget::TextInput(soft)).layout(Layout {
+        width: Length::Px(400.0),
+        height: Length::Px(100.0),
+        ..Layout::default()
+    }))
+    .unwrap();
+    s.set_stylesheet(
+        "text-input { padding: 8px; text-align: start; } text-selection { background: #224466; }",
+    )
+    .unwrap();
+    s.layout([400.0, 300.0], &mut MultilineMetrics);
+    let rects = selection_rects(&mut s);
+    assert_eq!(rects.len(), 2);
+    assert_eq!(
+        rects[0].width, 160.0,
+        "soft wrap must hug first row glyphs: {:?}",
+        rects[0]
+    );
+}

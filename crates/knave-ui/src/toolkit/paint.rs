@@ -665,8 +665,19 @@ impl Scene {
                         if pair[0].byte >= selection.start && pair[0].byte < selection.end {
                             let (seg_x0, seg_x1) = if pair[1].y > pair[0].y {
                                 let x0 = pair[0].x;
-                                let width = (text_area.width - x0).max(1.0);
-                                (x0, x0 + width)
+                                let is_hard_break =
+                                    value.as_bytes().get(pair[0].byte) == Some(&b'\n');
+                                if is_hard_break && style.text.align == crate::TextAlign::Start {
+                                    (x0, x0 + (text_area.width - x0).max(1.0))
+                                } else if is_hard_break {
+                                    // Avoid stretching an asymmetric bar to the right edge on
+                                    // centered or end-aligned multiline breaks.
+                                    let marker = (style.text.font_size * 0.35).max(4.0);
+                                    (x0, (x0 + marker).min(text_area.width.max(x0)))
+                                } else {
+                                    // Soft wrap boundary: keep selection hugging the line's glyphs.
+                                    (x0, x0)
+                                }
                             } else {
                                 (pair[0].x.min(pair[1].x), pair[0].x.max(pair[1].x))
                             };

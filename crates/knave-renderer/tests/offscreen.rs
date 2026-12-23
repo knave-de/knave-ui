@@ -984,3 +984,136 @@ fn scrolled_single_line_text_inputs_render_visible_text_caret_and_solid_selectio
         writer.write_image_data(&bytes).expect("write PNG pixels");
     }
 }
+
+#[test]
+fn centered_multiline_selection_does_not_paint_right_margin_bar() {
+    use knave_ui::toolkit::{Element, ElementId, Layout, Length, Scene, TextEdit, Widget};
+
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            eprintln!("skipping multiline selection visual test: no headless adapter: {error}");
+            return;
+        }
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("request an offscreen rendering device");
+    let size = (420, 220);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("multiline-selection"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+
+    let mut hard =
+        TextEdit::multiline("Multiline input\nEnter inserts a line; Ctrl+Enter submits").unwrap();
+    hard.select_all();
+    let mut wrap = TextEdit::multiline(
+        "A long line of words should wrap naturally when it exceeds the width of the input box.",
+    )
+    .unwrap();
+    wrap.select_all();
+
+    let box_layout = Layout {
+        width: Length::Px(396.0),
+        height: Length::Px(84.0),
+        ..Layout::default()
+    };
+    let mut scene = Scene::new(Element::new(0, Widget::Panel).children(vec![
+        Element::new(1, Widget::TextInput(hard)).layout(box_layout),
+        Element::new(2, Widget::TextInput(wrap)).layout(box_layout),
+    ]))
+    .unwrap();
+    scene
+        .set_stylesheet(
+            "panel { background: #101418; padding: 12px; gap: 16px; } \
+             text-input { background: #0c171d; color: #f0f4f8; padding: 8px; font-size: 14px; line-height: 20px; text-align: center; } \
+             text-selection { background: #2d5c8a; }",
+        )
+        .unwrap();
+
+    let mut painter = WgpuPainter::new(&device, &queue, format).unwrap();
+    let list = scene
+        .display_list([size.0 as f32, size.1 as f32], &mut painter)
+        .clone();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("multiline-selection-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu_color(list.clear_color)),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    painter
+        .encode(&device, &queue, &mut encoder, &view, size, &list)
+        .unwrap();
+    queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+    let pixels = read_rgba(&device, &queue, &target, size);
+    let sel_rgb = [0x2du8, 0x5cu8, 0x8au8];
+    let bg_rgb = [0x0cu8, 0x17u8, 0x1du8];
+    let b1 = scene.bounds(ElementId(1)).unwrap();
+    // On the hard-broken first line ("Multiline input"), the right margin (last 80px) must stay
+    // raw input background color instead of having a stretched selection bar.
+    let y_row = (b1.y + 12.0) as usize;
+    let right_edge_sel_pixels = ((b1.x + b1.width - 90.0) as usize
+        ..(b1.x + b1.width - 12.0) as usize)
+        .filter(|&x| {
+            let p = pixels[y_row * size.0 as usize + x];
+            let d_sel = (p[0] as i32 - sel_rgb[0] as i32).abs()
+                + (p[1] as i32 - sel_rgb[1] as i32).abs()
+                + (p[2] as i32 - sel_rgb[2] as i32).abs();
+            let d_bg = (p[0] as i32 - bg_rgb[0] as i32).abs()
+                + (p[1] as i32 - bg_rgb[1] as i32).abs()
+                + (p[2] as i32 - bg_rgb[2] as i32).abs();
+            d_sel < d_bg
+        })
+        .count();
+    assert_eq!(
+        right_edge_sel_pixels, 0,
+        "centered multiline hard break must not paint selection across right margin"
+    );
+
+    if let Some(dir) = std::env::var_os("KNAVE_RENDERER_TEST_FRAME_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create renderer test frame directory");
+        let file = std::fs::File::create(dir.join("knave-multiline-selection.png"))
+            .expect("create multiline selection test frame");
+        let mut encoder = png::Encoder::new(file, size.0, size.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("write PNG header");
+        let bytes = pixels.iter().flatten().copied().collect::<Vec<_>>();
+        writer.write_image_data(&bytes).expect("write PNG pixels");
+    }
+}
