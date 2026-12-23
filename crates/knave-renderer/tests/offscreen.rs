@@ -801,3 +801,186 @@ fn wgpu_color(color: Color) -> wgpu::Color {
         a: f64::from(alpha),
     }
 }
+
+#[test]
+fn scrolled_single_line_text_inputs_render_visible_text_caret_and_solid_selection() {
+    use knave_ui::toolkit::{Element, ElementId, Layout, Length, Scene, TextEdit, Widget};
+
+    let instance = wgpu::Instance::default();
+    let adapter = match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::LowPower,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+        apply_limit_buckets: false,
+    })) {
+        Ok(adapter) => adapter,
+        Err(error) => {
+            eprintln!("skipping scrolled text input visual test: no headless adapter: {error}");
+            return;
+        }
+    };
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .expect("request an offscreen rendering device");
+    let size = (280, 140);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("scrolled-text-inputs"),
+        size: wgpu::Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+
+    let long_text = "this_is_a_very_long_filename_that_scrolls_past_the_input_width_tail.txt";
+    let mut left_edit = TextEdit::new(long_text).unwrap();
+    left_edit.place(0, false);
+    left_edit.place(long_text.len(), true);
+
+    let mut center_edit = TextEdit::new(long_text).unwrap();
+    center_edit.place(0, false);
+    center_edit.place(long_text.len() - 4, true);
+
+    let field_layout = Layout {
+        width: Length::Px(140.0),
+        height: Length::Px(36.0),
+        ..Layout::default()
+    };
+    let mut scene = Scene::new(Element::new(0, Widget::Panel).children(vec![
+            Element::new(1, Widget::TextInput(left_edit))
+                .class("left")
+                .layout(field_layout),
+            Element::new(2, Widget::TextInput(center_edit))
+                .class("center")
+                .layout(field_layout),
+        ]))
+    .unwrap();
+    scene
+        .set_stylesheet(
+            "panel { background: #101418; padding: 12px; gap: 16px; } \
+             text-input { background: #1e242c; color: #f0f4f8; padding: 6px; font-size: 14px; line-height: 20px; } \
+             .center { text-align: center; } \
+             text-selection { background: #2d5c8a; } \
+             text-caret { background: #ff5555; }",
+        )
+        .unwrap();
+    scene.set_focus(Some(ElementId(1))).unwrap();
+
+    let mut painter = WgpuPainter::new(&device, &queue, format).unwrap();
+    let list = scene
+        .display_list([size.0 as f32, size.1 as f32], &mut painter)
+        .clone();
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("scrolled-text-inputs-clear"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu_color(list.clear_color)),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    }
+    painter
+        .encode(&device, &queue, &mut encoder, &view, size, &list)
+        .unwrap();
+    queue.submit([encoder.finish()]);
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+    let pixels = read_rgba(&device, &queue, &target, size);
+    let pixel_slice = pixels.as_slice();
+    let sel_rgb = [0x2du8, 0x5cu8, 0x8au8];
+    let bg_rgb = [0x1eu8, 0x24u8, 0x2cu8];
+
+    // Check both fields: scrolled right edge contains rendered glyph pixels (brighter than selection/bg)
+    // and selection background has no vertical gaps down to the input background color.
+    for id in [ElementId(1), ElementId(2)] {
+        let b = scene.bounds(id).unwrap();
+        let x0 = (b.x + 8.0) as usize;
+        let x1 = (b.x + b.width - 8.0) as usize;
+        let y0 = (b.y + 8.0) as usize;
+        let y1 = (b.y + b.height - 8.0) as usize;
+
+        let bright_glyph_pixels = (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| pixel_slice[y * size.0 as usize + x]))
+            .filter(|p| p[0] > 150 && p[1] > 150 && p[2] > 150)
+            .count();
+        assert!(
+            bright_glyph_pixels > 20,
+            "expected visible tail glyphs in scrolled field {id:?}, got {bright_glyph_pixels} bright pixels"
+        );
+
+        let right_half_glyph_pixels = (y0..y1)
+            .flat_map(|y| {
+                ((x0 + (x1 - x0) / 2)..x1).map(move |x| pixel_slice[y * size.0 as usize + x])
+            })
+            .filter(|p| p[0] > 150 && p[1] > 150 && p[2] > 150)
+            .count();
+        assert!(
+            right_half_glyph_pixels > 10,
+            "expected visible glyphs in right half of scrolled field {id:?}, got {right_half_glyph_pixels}"
+        );
+
+        // Verify every horizontal pixel along the selected range is closer to the
+        // selection fill (or glyph) than to the raw input background color.
+        let sel_row_gaps = (x0..x1.saturating_sub(6))
+            .filter(|&x| {
+                let p = pixel_slice[(y0 + 1) * size.0 as usize + x];
+                let d_bg = (p[0] as i32 - bg_rgb[0] as i32).abs()
+                    + (p[1] as i32 - bg_rgb[1] as i32).abs()
+                    + (p[2] as i32 - bg_rgb[2] as i32).abs();
+                let d_sel = (p[0] as i32 - sel_rgb[0] as i32).abs()
+                    + (p[1] as i32 - sel_rgb[1] as i32).abs()
+                    + (p[2] as i32 - sel_rgb[2] as i32).abs();
+                d_bg < d_sel
+            })
+            .count();
+        assert_eq!(
+            sel_row_gaps, 0,
+            "expected solid merged selection with zero background gaps in {id:?}"
+        );
+    }
+
+    // Verify focused field displays its red caret near the right edge.
+    let b1 = scene.bounds(ElementId(1)).unwrap();
+    let caret_pixels = (b1.y as usize..(b1.y + b1.height) as usize)
+        .flat_map(|y| {
+            ((b1.x + b1.width - 16.0) as usize..(b1.x + b1.width) as usize)
+                .map(move |x| pixel_slice[y * size.0 as usize + x])
+        })
+        .filter(|p| p[0] > 200 && p[1] < 120 && p[2] < 120)
+        .count();
+    assert!(
+        caret_pixels > 0,
+        "expected visible caret in focused scrolled field"
+    );
+
+    if let Some(dir) = std::env::var_os("KNAVE_RENDERER_TEST_FRAME_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("create renderer test frame directory");
+        let file = std::fs::File::create(dir.join("knave-scrolled-text-inputs.png"))
+            .expect("create scrolled text input test frame");
+        let mut encoder = png::Encoder::new(file, size.0, size.1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("write PNG header");
+        let bytes = pixels.iter().flatten().copied().collect::<Vec<_>>();
+        writer.write_image_data(&bytes).expect("write PNG pixels");
+    }
+}

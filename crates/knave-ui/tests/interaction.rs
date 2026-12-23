@@ -3618,3 +3618,239 @@ fn drag_ghost_shows_the_preview_image_and_follows_label_updates() {
     assert_eq!(s.dragging(), Some(ElementId(1)));
     assert!(ghost(&mut s).1.contains(&"3 items".to_string()));
 }
+
+#[test]
+fn scrolled_single_line_text_input_and_combo_box_cover_full_text_clip() {
+    let long_text = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let input_layout = Layout {
+        width: Length::Px(120.0),
+        height: Length::Px(36.0),
+        ..Layout::default()
+    };
+    let mut s = scene(vec![
+        Element::new(1, Widget::TextInput(TextEdit::new(long_text).unwrap())).layout(input_layout),
+        Element::new(
+            2,
+            Widget::ComboBox {
+                edit: TextEdit::new(long_text).unwrap(),
+                items: Vec::new(),
+                suggestions: Vec::new(),
+            },
+        )
+        .layout(input_layout),
+    ]);
+    s.set_stylesheet("text-input, combo-box { padding: 8px; }")
+        .unwrap();
+    s.layout([400.0, 200.0], &mut Metrics);
+
+    // First verify full scroll to the end (offset >= text_area.width).
+    let list = s.display_list([400.0, 200.0], &mut Metrics).clone();
+    for id in [ElementId(1), ElementId(2)] {
+        let field = s.bounds(id).unwrap();
+        let (bounds, clip) = list
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                DisplayCommand::Text {
+                    text, bounds, clip, ..
+                } if text == long_text
+                    && bounds.y >= field.y
+                    && bounds.y < field.y + field.height =>
+                {
+                    Some((*bounds, clip.unwrap()))
+                }
+                _ => None,
+            })
+            .expect("expected text command for scrolled input");
+        assert!(
+            bounds.x < clip.x - clip.width,
+            "expected offset >= text_area.width for {id:?}: bounds={bounds:?}, clip={clip:?}"
+        );
+        assert!(
+            bounds.x <= clip.x && bounds.x + bounds.width >= clip.x + clip.width,
+            "text bounds must cover full clip for {id:?}: bounds={bounds:?}, clip={clip:?}"
+        );
+    }
+
+    // Now move caret back near the start so 0 < offset < text_area.width.
+    let mut edit = TextEdit::new(long_text).unwrap();
+    edit.place(10, false);
+    s.set_widget(ElementId(1), Widget::TextInput(edit)).unwrap();
+    let list = s.display_list([400.0, 200.0], &mut Metrics).clone();
+    let field = s.bounds(ElementId(1)).unwrap();
+    let (bounds, clip) = list
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::Text {
+                text, bounds, clip, ..
+            } if text == long_text && bounds.y >= field.y && bounds.y < field.y + field.height => {
+                Some((*bounds, clip.unwrap()))
+            }
+            _ => None,
+        })
+        .expect("expected text command for partially scrolled input");
+    assert!(
+        bounds.x < clip.x && bounds.x > clip.x - clip.width,
+        "expected 0 < offset < text_area.width: bounds={bounds:?}, clip={clip:?}"
+    );
+    assert!(
+        bounds.x <= clip.x && bounds.x + bounds.width >= clip.x + clip.width,
+        "text bounds must cover full clip when partially scrolled: bounds={bounds:?}, clip={clip:?}"
+    );
+}
+
+#[test]
+fn overflowing_centered_and_end_aligned_single_line_inputs_use_start_alignment() {
+    struct AlignedMetrics;
+    impl TextMeasurer for AlignedMetrics {
+        fn measure(&mut self, text: &str, style: &TextStyle, width: f32) -> TextLayout {
+            let line_w = text.chars().count() as f32 * 8.0;
+            let shift = match style.align {
+                knave_ui::TextAlign::Center => (width - line_w) * 0.5,
+                knave_ui::TextAlign::End => width - line_w,
+                _ => 0.0,
+            };
+            TextLayout {
+                size: [line_w, style.line_height],
+                carets: text
+                    .char_indices()
+                    .enumerate()
+                    .map(|(n, (byte, _))| Caret {
+                        byte,
+                        x: shift + n as f32 * 8.0,
+                        y: 0.0,
+                        height: style.line_height,
+                    })
+                    .chain([Caret {
+                        byte: text.len(),
+                        x: shift + line_w,
+                        y: 0.0,
+                        height: style.line_height,
+                    }])
+                    .collect(),
+            }
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            self.measure(
+                &spans.iter().map(|s| s.text.as_str()).collect::<String>(),
+                style,
+                width,
+            )
+        }
+    }
+
+    let long_text = "very_long_filename_overflowing_box.txt";
+    let mut edit = TextEdit::new(long_text).unwrap();
+    edit.place(0, false);
+    edit.place(long_text.len() - 4, true);
+
+    // Auto-width centered input inside a wide column must measure at its actual field width (160px),
+    // not the column width (600px), so overflowing text switches cleanly to TextAlign::Start.
+    let mut s = Scene::new(Element::new(0, Widget::Panel).children(vec![
+            Element::new(1, Widget::TextInput(edit.clone()))
+                .class("center")
+                .layout(Layout {
+                    width: Length::Auto,
+                    ..Layout::default()
+                }),
+            Element::new(2, Widget::TextInput(edit))
+                .class("end")
+                .layout(Layout {
+                    width: Length::Px(120.0),
+                    height: Length::Px(36.0),
+                    ..Layout::default()
+                }),
+            Element::new(3, Widget::TextInput(TextEdit::new("ok").unwrap()))
+                .class("center")
+                .layout(Layout {
+                    width: Length::Px(120.0),
+                    height: Length::Px(36.0),
+                    ..Layout::default()
+                }),
+        ]))
+    .unwrap();
+    s.set_stylesheet(
+        "text-input { padding: 8px; } \
+         .center { text-align: center; } \
+         .end { text-align: end; } \
+         text-selection { background: #224466; }",
+    )
+    .unwrap();
+    s.layout([600.0, 240.0], &mut AlignedMetrics);
+    let list = s.display_list([600.0, 240.0], &mut AlignedMetrics).clone();
+
+    for id in [ElementId(1), ElementId(2)] {
+        let field = s.bounds(id).unwrap();
+        let (bounds, clip, style) = list
+            .commands
+            .iter()
+            .find_map(|cmd| match cmd {
+                DisplayCommand::Text {
+                    text,
+                    bounds,
+                    clip,
+                    style,
+                    ..
+                } if text == long_text
+                    && bounds.y >= field.y
+                    && bounds.y < field.y + field.height =>
+                {
+                    Some((*bounds, clip.unwrap(), style.clone()))
+                }
+                _ => None,
+            })
+            .expect("expected overflowing text command");
+        assert_eq!(style.align, knave_ui::TextAlign::Start);
+        assert!(
+            bounds.x <= clip.x && bounds.x + bounds.width >= clip.x + clip.width,
+            "overflowing text bounds must cover full clip for {id:?}: bounds={bounds:?}, clip={clip:?}"
+        );
+    }
+
+    // Selection across multiple glyphs on a single line should merge into one Shape per input.
+    let sel_color = knave_ui::Color::rgba(0x22, 0x44, 0x66, 255);
+    let selection_shapes = list
+        .commands
+        .iter()
+        .filter(|cmd| {
+            matches!(
+                cmd,
+                DisplayCommand::Shape { paint, .. } if paint.fill == Some(sel_color)
+            )
+        })
+        .count();
+    assert_eq!(
+        selection_shapes, 2,
+        "expected one merged selection rect per selected single-line input"
+    );
+
+    // Non-overflowing centered input keeps Center alignment and zero scroll offset.
+    let short_field = s.bounds(ElementId(3)).unwrap();
+    let (short_bounds, short_clip, short_style) = list
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::Text {
+                text,
+                bounds,
+                clip,
+                style,
+                ..
+            } if text == "ok"
+                && bounds.y >= short_field.y
+                && bounds.y < short_field.y + short_field.height =>
+            {
+                Some((*bounds, clip.unwrap(), style.clone()))
+            }
+            _ => None,
+        })
+        .expect("expected short centered text command");
+    assert_eq!(short_style.align, knave_ui::TextAlign::Center);
+    assert_eq!(short_bounds.x, short_clip.x);
+}
