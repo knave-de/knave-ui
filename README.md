@@ -7,7 +7,7 @@
 [![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org/)
 [![License: MIT / OFL-1.1](https://img.shields.io/badge/license-MIT%20%2F%20OFL--1.1-blue.svg)](https://github.com/knave-de/knave-ui/blob/master/LICENSE)
 
-**Reusable Rust UI toolkit, `wgpu` 2D renderer, and standalone window host for [Knave](https://knave-de.github.io/) (`0.0.3`).**
+**Reusable Rust UI toolkit, `wgpu` 2D renderer, and standalone window host for [Knave](https://knave-de.github.io/) (`0.0.4`).**
 
 ![Knave UI widget gallery](https://raw.githubusercontent.com/knave-de/knave-ui/master/docs/assets/widget-gallery.png)
 
@@ -21,20 +21,20 @@
 
 | Crate | Version | API Docs | Role |
 | --- | --- | --- | --- |
-| [`knave-ui`](https://crates.io/crates/knave-ui) | `0.0.3` | [docs.rs](https://docs.rs/knave-ui) | Renderer-independent geometry, paint styles, ordered `DisplayList`, retained `Scene` toolkit, CSS engine, bundled fonts, and Tabler/SVG icons — with zero GPU, Wayland, or desktop-service dependencies. |
-| [`knave-renderer`](https://crates.io/crates/knave-renderer) | `0.0.3` | [docs.rs](https://docs.rs/knave-renderer) | `wgpu` 2D renderer (`WgpuPainter`) and Cosmic Text / Glyphon text engine with SDF rounded shapes, isolated group-opacity compositing, Wayland display-first EGL startup, and CPU software-adapter fallback (`lavapipe`/`llvmpipe`). |
-| [`knave-app`](https://crates.io/crates/knave-app) | `0.0.3` | [docs.rs](https://docs.rs/knave-app) | Standalone single-window `winit` + `wgpu` application host with clipboard, IME, live portal/file theme updates, window controls, custom shortcuts, drag-and-drop file events, and background `WakeHandle`s. |
+| [`knave-ui`](https://crates.io/crates/knave-ui) | `0.0.4` | [docs.rs](https://docs.rs/knave-ui) | Renderer-independent geometry, paint styles, ordered `DisplayList`, retained `Scene` toolkit, CSS engine, bundled fonts, and Tabler/SVG icons — with zero GPU, Wayland, or desktop-service dependencies. |
+| [`knave-renderer`](https://crates.io/crates/knave-renderer) | `0.0.4` | [docs.rs](https://docs.rs/knave-renderer) | `wgpu` 2D renderer (`WgpuPainter`) and Cosmic Text / Glyphon text engine with SDF rounded shapes, isolated group-opacity compositing, Wayland display-first EGL startup, and CPU software-adapter fallback (`lavapipe`/`llvmpipe`). |
+| [`knave-app`](https://crates.io/crates/knave-app) | `0.0.4` | [docs.rs](https://docs.rs/knave-app) | Standalone single-window `winit` + `wgpu` application host with clipboard, IME, live portal/file theme updates, window controls, custom shortcuts, drag-and-drop file events, and background `WakeHandle`s. |
 
 `knave-renderer` and `knave-app` depend on `knave-ui`; `knave-ui` does not depend on `knave-renderer` or `knave-app`.
 
 ## Quick start
 
-Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.3"` and `knave-renderer = "0.0.3"` directly):
+Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.4"` and `knave-renderer = "0.0.4"` directly):
 
 ```toml
 [dependencies]
-knave-app = "0.0.3"
-knave-ui = "0.0.3"
+knave-app = "0.0.4"
+knave-ui = "0.0.4"
 ```
 
 Create a retained `Scene`, implement `knave_app::Application`, and launch a window:

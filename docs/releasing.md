@@ -5,7 +5,7 @@ This repository ships three workspace crates together at the same version (`knav
 ## Release workflow (crates.io + GitHub Release)
 
 - **Workflow**: [`.github/workflows/release.yml`](../.github/workflows/release.yml)
-- **Trigger**: Pushing a version tag matching `v*.*.*` (for example `v0.0.3`).
+- **Trigger**: Pushing a version tag matching `v*.*.*` (for example `v0.0.4`).
 - **One-time setup**: Add a `CARGO_REGISTRY_TOKEN` secret in GitHub repository settings (**Settings → Secrets and variables → Actions**) with publish scope for `knave-ui`, `knave-renderer`, and `knave-app`.
 - **Behavior**:
   1. Verifies the tag matches `vX.Y.Z`, matches `version` across all workspace crates, and `CARGO_REGISTRY_TOKEN` is configured.
@@ -36,6 +36,6 @@ This repository ships three workspace crates together at the same version (`knav
 7. Tag `master` and push the tag:
    ```sh
    git checkout master && git pull --ff-only
-   git tag -a v0.0.3 -m "Release v0.0.3"
-   git push origin v0.0.3
+   git tag -a v0.0.4 -m "Release v0.0.4"
+   git push origin v0.0.4
    ```
