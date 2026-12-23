@@ -622,6 +622,8 @@ impl Scene {
                 let metrics = node.text.clone();
                 let caret = metrics.caret(edit.cursor()).unwrap_or_default();
                 let height = style.text.line_height.min(text_area.height);
+                let content_width =
+                    metrics.size[0].max(metrics.carets.iter().map(|c| c.x).fold(0.0, f32::max));
                 let mut offset = node.text_offset;
                 let mut offset_y = node.text_scroll_y;
                 if multiline {
@@ -634,10 +636,18 @@ impl Scene {
                     }
                 } else {
                     offset_y = 0.0;
-                    if caret.x - offset > text_area.width - 3.0 {
-                        offset = (caret.x - text_area.width + 3.0).max(0.0);
-                    } else if caret.x < offset {
-                        offset = caret.x;
+                    if content_width <= text_area.width
+                        && style.text.align != crate::TextAlign::Start
+                    {
+                        offset = 0.0;
+                    } else {
+                        if caret.x - offset > text_area.width - 3.0 {
+                            offset = (caret.x - text_area.width + 3.0).max(0.0);
+                        } else if caret.x < offset {
+                            offset = caret.x;
+                        }
+                        let max_offset = (content_width - text_area.width + 3.0).max(0.0);
+                        offset = offset.clamp(0.0, max_offset);
                     }
                 }
                 let base_y = text_area.y
@@ -650,31 +660,57 @@ impl Scene {
                 self.nodes[i].text_scroll_y = offset_y;
                 let text_clip = clip.and_then(|c| c.intersection(text_area));
                 if !selection.is_empty() {
+                    let mut runs: Vec<(f32, f32, f32)> = Vec::new();
                     for pair in metrics.carets.windows(2) {
                         if pair[0].byte >= selection.start && pair[0].byte < selection.end {
-                            let width = if pair[1].y > pair[0].y {
-                                (text_area.width - pair[0].x).max(1.0)
+                            let (seg_x0, seg_x1) = if pair[1].y > pair[0].y {
+                                let x0 = pair[0].x;
+                                let is_hard_break =
+                                    value.as_bytes().get(pair[0].byte) == Some(&b'\n');
+                                if is_hard_break && style.text.align == crate::TextAlign::Start {
+                                    (x0, x0 + (text_area.width - x0).max(1.0))
+                                } else if is_hard_break {
+                                    // Avoid stretching an asymmetric bar to the right edge on
+                                    // centered or end-aligned multiline breaks.
+                                    let marker = (style.text.font_size * 0.35).max(4.0);
+                                    (x0, (x0 + marker).min(text_area.width.max(x0)))
+                                } else {
+                                    // Soft wrap boundary: keep selection hugging the line's glyphs.
+                                    (x0, x0)
+                                }
                             } else {
-                                (pair[1].x - pair[0].x).abs()
+                                (pair[0].x.min(pair[1].x), pair[0].x.max(pair[1].x))
                             };
-                            let selection_rect = Rect::new(
-                                text_area.x + pair[0].x.min(pair[1].x) - offset,
-                                base_y + pair[0].y,
-                                width,
-                                height,
-                            );
-                            let selection_state =
-                                part_hover_state(self, i, "text-selection", state, selection_rect);
-                            let selection_paint = part_paint(
-                                self,
-                                i,
-                                "text-selection",
-                                selection_state,
-                                &style,
-                                ShapePaint::fill(style.selected),
-                            );
-                            shape(&mut self.list, selection_rect, text_clip, selection_paint);
+                            let seg_y = pair[0].y;
+                            if let Some((ry, rx0, rx1)) = runs.last_mut()
+                                && (*ry - seg_y).abs() < 0.01
+                                && seg_x0 <= *rx1 + 0.5
+                                && seg_x1 + 0.5 >= *rx0
+                            {
+                                *rx0 = rx0.min(seg_x0);
+                                *rx1 = rx1.max(seg_x1);
+                            } else {
+                                runs.push((seg_y, seg_x0, seg_x1));
+                            }
                         }
+                    }
+                    for (ry, rx0, rx1) in runs {
+                        let selection_rect =
+                            Rect::new(text_area.x + rx0 - offset, base_y + ry, rx1 - rx0, height);
+                        if !selection_rect.is_finite_positive() {
+                            continue;
+                        }
+                        let selection_state =
+                            part_hover_state(self, i, "text-selection", state, selection_rect);
+                        let selection_paint = part_paint(
+                            self,
+                            i,
+                            "text-selection",
+                            selection_state,
+                            &style,
+                            ShapePaint::fill(style.selected),
+                        );
+                        shape(&mut self.list, selection_rect, text_clip, selection_paint);
                     }
                 }
                 let mut ts = style.text.clone();
@@ -683,6 +719,12 @@ impl Scene {
                 } else {
                     TextWrap::None
                 };
+                if !multiline
+                    && ts.align != crate::TextAlign::Start
+                    && content_width > text_area.width
+                {
+                    ts.align = crate::TextAlign::Start;
+                }
                 if value.is_empty() && preedit.is_empty() && !placeholder.is_empty() {
                     let mut ph_base = style.clone();
                     ph_base.text = ts.clone();
@@ -706,12 +748,19 @@ impl Scene {
                         );
                     text_cmd(&mut self.list, ph_rect, text_clip, placeholder, ph_style);
                 }
+                let text_width = if multiline {
+                    text_area.width
+                } else if offset > 0.0 || content_width > text_area.width {
+                    (content_width + 3.0).max(text_area.width + offset)
+                } else {
+                    text_area.width
+                };
                 text_cmd(
                     &mut self.list,
                     Rect::new(
                         text_area.x - offset,
                         base_y,
-                        text_area.width,
+                        text_width,
                         if multiline {
                             metrics.size[1].max(height)
                         } else {

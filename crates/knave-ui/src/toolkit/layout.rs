@@ -154,9 +154,27 @@ impl Scene {
                 } else {
                     crate::TextWrap::None
                 };
-                let width = label_content(Rect::new(0.0, 0.0, available, 0.0), layout).width;
-                self.nodes[i].text = text.measure(&value, &style, width.max(1.0));
-                edit.map_display_carets(&mut self.nodes[i].text);
+                let measured_outer = if i != 0 && layout.width == Length::Auto {
+                    clamp_constraints(
+                        (160.0 + padding.horizontal()).min(available),
+                        layout.min_width,
+                        layout.max_width,
+                    )
+                } else {
+                    available
+                };
+                let width = label_content(Rect::new(0.0, 0.0, measured_outer, 0.0), layout)
+                    .width
+                    .max(1.0);
+                let mut measured = text.measure(&value, &style, width);
+                let overflowing = measured.size[0] > width
+                    || measured.carets.iter().any(|c| c.x < 0.0 || c.x > width);
+                if !multiline && style.align != crate::TextAlign::Start && overflowing {
+                    style.align = crate::TextAlign::Start;
+                    measured = text.measure(&value, &style, width);
+                }
+                edit.map_display_carets(&mut measured);
+                self.nodes[i].text = measured;
                 self.stats.measured_texts += 1;
                 [160.0, if multiline { 108.0 } else { 36.0 }]
             }
