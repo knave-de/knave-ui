@@ -29,12 +29,12 @@
 
 ## Quick start
 
-Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.4"` and `knave-renderer = "0.0.4"` directly):
+Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.5"` and `knave-renderer = "0.0.5"` directly):
 
 ```toml
 [dependencies]
-knave-app = "0.0.4"
-knave-ui = "0.0.4"
+knave-app = "0.0.5"
+knave-ui = "0.0.5"
 ```
 
 Create a retained `Scene`, implement `knave_app::Application`, and launch a window:
