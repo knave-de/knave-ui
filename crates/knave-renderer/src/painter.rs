@@ -742,6 +742,20 @@ fn paint_bounds(command: &DisplayCommand) -> Rect {
     transform.transform_rect_bounds(bounds)
 }
 
+/// Cumulative frame and GPU buffer allocation statistics for [`WgpuPainter`].
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RendererStats {
+    /// Total frames encoded so far.
+    pub frames: u64,
+    /// Number of times the shape instance buffer was allocated or grown.
+    pub shape_buffer_allocations: u64,
+    /// Number of times the image instance buffer was allocated or grown.
+    pub image_buffer_allocations: u64,
+    /// Number of offscreen opacity layer targets allocated.
+    pub opacity_target_allocations: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -875,18 +889,4 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(kinds, [0, 2, 0]);
     }
-}
-
-/// Cumulative frame and GPU buffer allocation statistics for [`WgpuPainter`].
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct RendererStats {
-    /// Total frames encoded so far.
-    pub frames: u64,
-    /// Number of times the shape instance buffer was allocated or grown.
-    pub shape_buffer_allocations: u64,
-    /// Number of times the image instance buffer was allocated or grown.
-    pub image_buffer_allocations: u64,
-    /// Number of offscreen opacity layer targets allocated.
-    pub opacity_target_allocations: u64,
 }

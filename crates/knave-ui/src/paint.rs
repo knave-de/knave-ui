@@ -289,38 +289,6 @@ impl Default for ImageStyle {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_style_uses_logical_sizes_and_real_family_name() {
-        let style = TextStyle::default();
-        assert_eq!(style.font_family, "sans-serif");
-        assert_eq!(style.font_size, 14.0);
-        assert_eq!(style.line_height, 18.0);
-        assert_eq!(style.wrap, TextWrap::Word);
-    }
-
-    #[test]
-    fn shape_and_image_styles_have_explicit_defaults() {
-        let shape = ShapePaint::fill(Color::ACCENT);
-        assert_eq!(shape.fill, Some(Color::ACCENT));
-        assert_eq!(shape.opacity, 1.0);
-        assert_eq!(shape.radii, CornerRadii::default());
-        assert_eq!(ImageStyle::default().fit, ImageFit::Stretch);
-    }
-
-    #[test]
-    fn color_converts_srgb_rgb_to_linear_but_keeps_alpha_linear() {
-        let channels = Color::rgba(10, 128, 255, 128).to_linear_rgba();
-        assert!((channels[0] - 0.003_035).abs() < 0.000_001);
-        assert!((channels[1] - 0.215_861).abs() < 0.000_01);
-        assert_eq!(channels[2], 1.0);
-        assert!((channels[3] - 128.0 / 255.0).abs() < 0.000_001);
-    }
-}
-
 /// A styled inline run; the paragraph supplies wrapping and alignment.
 #[derive(Clone, Debug)]
 pub struct TextSpan {
@@ -373,5 +341,37 @@ impl std::hash::Hash for TextSpan {
         self.font_style.hash(h);
         self.font_size.map(f32::to_bits).hash(h);
         self.line_height.map(f32::to_bits).hash(h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_style_uses_logical_sizes_and_real_family_name() {
+        let style = TextStyle::default();
+        assert_eq!(style.font_family, "sans-serif");
+        assert_eq!(style.font_size, 14.0);
+        assert_eq!(style.line_height, 18.0);
+        assert_eq!(style.wrap, TextWrap::Word);
+    }
+
+    #[test]
+    fn shape_and_image_styles_have_explicit_defaults() {
+        let shape = ShapePaint::fill(Color::ACCENT);
+        assert_eq!(shape.fill, Some(Color::ACCENT));
+        assert_eq!(shape.opacity, 1.0);
+        assert_eq!(shape.radii, CornerRadii::default());
+        assert_eq!(ImageStyle::default().fit, ImageFit::Stretch);
+    }
+
+    #[test]
+    fn color_converts_srgb_rgb_to_linear_but_keeps_alpha_linear() {
+        let channels = Color::rgba(10, 128, 255, 128).to_linear_rgba();
+        assert!((channels[0] - 0.003_035).abs() < 0.000_001);
+        assert!((channels[1] - 0.215_861).abs() < 0.000_01);
+        assert_eq!(channels[2], 1.0);
+        assert!((channels[3] - 128.0 / 255.0).abs() < 0.000_001);
     }
 }
