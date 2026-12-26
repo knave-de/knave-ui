@@ -337,21 +337,6 @@ impl Default for Style {
     }
 }
 
-#[cfg(test)]
-mod layout_metric_tests {
-    use super::*;
-
-    #[test]
-    fn inset_metrics_are_bounded_before_layout_arithmetic() {
-        assert!(Insets::all(MAX_LAYOUT_METRIC).valid());
-        assert!(!Insets::all(MAX_LAYOUT_METRIC + 1.0).valid());
-        let paired = Insets::symmetric(MAX_LAYOUT_METRIC, MAX_LAYOUT_METRIC);
-        assert!(paired.valid());
-        assert!(paired.horizontal().is_finite());
-        assert!(paired.vertical().is_finite());
-    }
-}
-
 /// Entry inside a popup menu, dropdown, context menu, or combo box.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq)]
@@ -1253,4 +1238,19 @@ pub struct TextInputState {
     pub anchor: usize,
     /// Caret bounding rectangle in logical scene coordinates for IME candidate placement.
     pub cursor_rectangle: crate::Rect,
+}
+
+#[cfg(test)]
+mod layout_metric_tests {
+    use super::*;
+
+    #[test]
+    fn inset_metrics_are_bounded_before_layout_arithmetic() {
+        assert!(Insets::all(MAX_LAYOUT_METRIC).valid());
+        assert!(!Insets::all(MAX_LAYOUT_METRIC + 1.0).valid());
+        let paired = Insets::symmetric(MAX_LAYOUT_METRIC, MAX_LAYOUT_METRIC);
+        assert!(paired.valid());
+        assert!(paired.horizontal().is_finite());
+        assert!(paired.vertical().is_finite());
+    }
 }
