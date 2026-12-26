@@ -303,6 +303,11 @@ combo-box {
 	outline-width: 0;
 }
 
+dropdown {
+	padding: 0 12px;
+	text-align: left;
+}
+
 text-input:hover,
 combo-box:hover {
 	background-color: var(--surface-input-hover);
@@ -440,6 +445,22 @@ chip:selected {
 	background-color: var(--surface-selected);
 }
 
+tab {
+	border-bottom: 2px solid transparent;
+}
+
+tab:selected {
+	border-bottom-color: var(--accent);
+}
+
+sidebar-item {
+	border-left: 3px solid transparent;
+}
+
+sidebar-item:selected {
+	border-left-color: var(--accent);
+}
+
 collection-item:hover,
 table-cell:hover {
 	background-color: var(--surface-hover);
@@ -494,6 +515,19 @@ command-palette {
 	background-color: var(--surface-menu);
 	border: 1px solid var(--border-strong);
 	border-radius: 8px;
+}
+
+dialog {
+	max-width: 400px;
+	margin: 12px;
+	padding: 16px;
+	gap: 8px;
+}
+
+command-palette {
+	max-width: none;
+	margin: 0;
+	padding: 0;
 }
 
 tooltip {

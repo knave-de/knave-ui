@@ -712,6 +712,7 @@ impl Widget {
         match self {
             Self::Checkbox { .. } | Self::MixedCheckbox { .. } => 26.0,
             Self::Toggle { .. } => 40.0,
+            Self::Dropdown { .. } => 22.0,
             _ => 0.0,
         }
     }

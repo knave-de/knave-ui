@@ -298,7 +298,7 @@ impl Scene {
             shape(&mut self.list, outer, node.parent_clip, paint);
         }
         let content = control_content(b, layout);
-        let text_area = label_content(b, layout);
+        let mut text_area = label_content(b, layout);
         let mut label = None;
         match &e.widget {
             Widget::Icon(_) | Widget::TablerIcon(_) => {
@@ -532,7 +532,27 @@ impl Scene {
                     style.text.clone(),
                 );
             }
-            Widget::Dropdown { .. } => label = Some(e.widget.display_label().to_owned()),
+            Widget::Dropdown { .. } => {
+                label = Some(e.widget.display_label().to_owned());
+                let indicator_width = e.widget.label_reserve().min(text_area.width);
+                text_area.width -= indicator_width;
+                if indicator_width > 0.0 {
+                    let mut indicator_style = style.text.clone();
+                    indicator_style.align = crate::TextAlign::Center;
+                    text_cmd(
+                        &mut self.list,
+                        Rect::new(
+                            text_area.x + text_area.width,
+                            text_area.y,
+                            indicator_width,
+                            text_area.height,
+                        ),
+                        clip,
+                        "⌄".into(),
+                        indicator_style,
+                    );
+                }
+            }
             Widget::Menu { label: value, .. } => label = Some(value.clone()),
             Widget::Slider(slider) => {
                 let vertical = slider.orientation == Orientation::Vertical;
