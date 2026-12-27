@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-27
+
 ### Added
 - `knave-app` applications can open more windows with `AppContext::open_window`. `Application::activate_window` and `window_closed` report which `WindowKey` callbacks concern, `AppContext::request_redraw_all` repaints every window, and closing the last window exits. Applications that never open a second window are unaffected.
 - `Application::input` sees every input before the scene, including committed text, pasted text, and IME composition, so applications can edit their own content. The default forwards to `Application::pointer`.
@@ -71,7 +73,8 @@ Initial crates.io and GitHub release of `knave-ui`, `knave-renderer`, and `knave
   - Standalone `winit` + `wgpu` window host with `WindowOptions`, `AppContext` (dynamic title, close requests, resize/min/max/maximized/minimized/fullscreen/icon controls, clipboard, redraw requests, and `AppContext::headless` for tests), `KeyEvent` forwarding for unhandled shortcuts, `WakeHandle` for background threads, `file_dropped`, Wayland & X11 `app_id`, Wayland/desktop clipboard, IME bridge, Linux Settings portal theme sync, and `inotify` theme-file reloading.
   - Interactive `widget-gallery` and `opacity-demo` examples.
 
-[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.4...HEAD
+[Unreleased]: https://github.com/knave-de/knave-ui/compare/v0.0.6...HEAD
+[0.0.6]: https://github.com/knave-de/knave-ui/compare/v0.0.5...v0.0.6
 [0.0.4]: https://github.com/knave-de/knave-ui/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/knave-de/knave-ui/compare/v0.0.2...v0.0.3
 [0.0.2]: https://github.com/knave-de/knave-ui/compare/v0.0.1...v0.0.2
