@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- `knave-app` applications can open more windows with `AppContext::open_window`. `Application::activate_window` and `window_closed` report which `WindowKey` callbacks concern, `AppContext::request_redraw_all` repaints every window, and closing the last window exits. Applications that never open a second window are unaffected.
+- `Application::input` sees every input before the scene, including committed text, pasted text, and IME composition, so applications can edit their own content. The default forwards to `Application::pointer`.
+- `Application::paint` appends display commands with access to the renderer's text measurer. The default appends `Application::overlay`.
+- `Application::ime_cursor_area` enables IME input for text the application edits itself.
+- `Application::wake_at` schedules `wake` for a deadline, and `Application::shutdown` runs after the last window closes.
+- Debug builds of `knave-app` applications write the next frame to a PNG on request through `KNAVE_APP_CAPTURE_REQUEST`.
+
 ## [0.0.4] - 2026-12-23
 
 ### Fixed

@@ -23,7 +23,7 @@
 | --- | --- | --- | --- |
 | [`knave-ui`](https://crates.io/crates/knave-ui) | `0.0.4` | [docs.rs](https://docs.rs/knave-ui) | Renderer-independent geometry, paint styles, ordered `DisplayList`, retained `Scene` toolkit, CSS engine, bundled fonts, and Tabler/SVG icons — with zero GPU, Wayland, or desktop-service dependencies. |
 | [`knave-renderer`](https://crates.io/crates/knave-renderer) | `0.0.4` | [docs.rs](https://docs.rs/knave-renderer) | `wgpu` 2D renderer (`WgpuPainter`) and Cosmic Text / Glyphon text engine with SDF rounded shapes, isolated group-opacity compositing, Wayland display-first EGL startup, and CPU software-adapter fallback (`lavapipe`/`llvmpipe`). |
-| [`knave-app`](https://crates.io/crates/knave-app) | `0.0.4` | [docs.rs](https://docs.rs/knave-app) | Standalone single-window `winit` + `wgpu` application host with clipboard, IME, live portal/file theme updates, window controls, custom shortcuts, drag-and-drop file events, and background `WakeHandle`s. |
+| [`knave-app`](https://crates.io/crates/knave-app) | `0.0.4` | [docs.rs](https://docs.rs/knave-app) | Standalone `winit` + `wgpu` application host with multiple windows, clipboard, IME, live portal/file theme updates, window controls, custom shortcuts, drag-and-drop file events, and background `WakeHandle`s. |
 
 `knave-renderer` and `knave-app` depend on `knave-ui`; `knave-ui` does not depend on `knave-renderer` or `knave-app`.
 
