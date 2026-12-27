@@ -16,6 +16,7 @@ categories = ["gui"]
 knave-ui.workspace = true
 knave-renderer.workspace = true
 log.workspace = true
+png.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 winit = "0.30.13"
