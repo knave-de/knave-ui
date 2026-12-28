@@ -520,6 +520,8 @@ fn system_fonts() -> FontSystem {
     // Knave UI owns these assets; loading them here makes generic CSS families
     // deterministic for every app using the shared renderer.
     for data in [
+        knave_ui::fonts::INTER_REGULAR,
+        knave_ui::fonts::INTER_BOLD,
         knave_ui::fonts::POPPINS_REGULAR,
         knave_ui::fonts::POPPINS_BOLD,
         knave_ui::fonts::NOTO_SERIF,
@@ -527,7 +529,7 @@ fn system_fonts() -> FontSystem {
     ] {
         fonts.db_mut().load_font_data(data.to_vec());
     }
-    fonts.db_mut().set_sans_serif_family("Poppins");
+    fonts.db_mut().set_sans_serif_family("Inter");
     fonts.db_mut().set_serif_family("Noto Serif");
     fonts.db_mut().set_monospace_family("JetBrains Mono");
     for generic in ["cursive", "fantasy"] {
@@ -748,7 +750,8 @@ mod tests {
     fn generic_families_resolve_to_knave_ui_bundled_fonts() {
         let mut fonts = system_fonts();
         for (family, expected) in [
-            ("sans-serif", "Poppins"),
+            ("sans-serif", "Inter"),
+            ("Poppins", "Poppins"),
             ("serif", "Noto Serif"),
             ("monospace", "JetBrains Mono"),
         ] {

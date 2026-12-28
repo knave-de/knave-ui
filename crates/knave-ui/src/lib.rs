@@ -66,9 +66,13 @@ pub use paint::{
 /// Fonts shipped with Knave UI and loaded by `knave-renderer` by default.
 /// Applications can still request another family through `TextStyle` or CSS.
 pub mod fonts {
-    /// Bundled `Poppins` regular TTF font bytes (`sans-serif`, `OFL-1.1`).
+    /// Default sans-serif face, Inter Regular (OFL-1.1).
+    pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+    /// Default bold sans-serif face, Inter Bold (OFL-1.1).
+    pub const INTER_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
+    /// Bundled `Poppins` regular TTF font bytes (`OFL-1.1`).
     pub const POPPINS_REGULAR: &[u8] = include_bytes!("../assets/fonts/Poppins-Regular.ttf");
-    /// Bundled `Poppins` bold TTF font bytes (`sans-serif`, `OFL-1.1`).
+    /// Bundled `Poppins` bold TTF font bytes (`OFL-1.1`).
     pub const POPPINS_BOLD: &[u8] = include_bytes!("../assets/fonts/Poppins-Bold.ttf");
     /// Bundled `Noto Serif` TTF font bytes (`serif`, `OFL-1.1`).
     pub const NOTO_SERIF: &[u8] = include_bytes!("../assets/fonts/NotoSerif.ttf");
