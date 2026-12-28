@@ -61,7 +61,7 @@ fn encoded_srgb_text_blending_changes_text_edges_without_changing_shapes_or_opac
                     color: Color::rgba(0, 0, 0, 255),
                     ..TextStyle::default()
                 },
-                text: "Dark Poppins".into(),
+                text: "Dark Inter".into(),
                 transform: Transform2D::IDENTITY,
                 clip: None,
             },

@@ -29,12 +29,12 @@
 
 ## Quick start
 
-Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.6"` and `knave-renderer = "0.0.6"` directly):
+Add the host and toolkit crates to `Cargo.toml` (requires **Rust 1.88+** and Edition 2024; for headless or custom window hosting, depend on `knave-ui = "0.0.7"` and `knave-renderer = "0.0.7"` directly):
 
 ```toml
 [dependencies]
-knave-app = "0.0.6"
-knave-ui = "0.0.6"
+knave-app = "0.0.7"
+knave-ui = "0.0.7"
 ```
 
 Create a retained `Scene`, implement `knave_app::Application`, and launch a window:
@@ -82,7 +82,7 @@ fn main() -> AppResult {
 
 - **Retained scene & rich widget set:** Flexbox-like `Row`, `Column`, `Grid`, and `Overlay` layout, roving-focus groups, virtualized-paint `List` / `IconGrid` / `Tree` / `Table`, grapheme-aware `TextEdit` (placeholder, undo/redo, Unicode word navigation, multiline scroll), drag-and-drop, modal popups, context menus, command palette, and opt-in `.ellipsize(true)` truncation.
 - **Bounded CSS cascade & accessibility profiles:** Five-layer CSS cascade with CSS custom properties (`var(--name, fallback)`), borders, outlines, shadows, isolated group opacity, and eight bundled appearance profiles (`Dark`/`Light` × `Standard`/`HighContrast` × `FullColor`/`Monochrome`).
-- **Fonts & icons out of the box:** `knave_ui::fonts` bundles `Poppins`, `Noto Serif`, and `JetBrains Mono` (automatically loaded by `knave-renderer`), `TablerIcon::named` provides 19 curated themed Tabler icons rasterized at device scale, and `UiImage::from_svg` / `UiImage::from_rgba` handle custom artwork.
+- **Fonts & icons out of the box:** `knave_ui::fonts` bundles `Inter` (default sans-serif), `Poppins`, `Noto Serif`, and `JetBrains Mono` (automatically loaded by `knave-renderer`), `TablerIcon::named` provides 19 curated themed Tabler icons rasterized at device scale, and `UiImage::from_svg` / `UiImage::from_rgba` handle custom artwork.
 - **Flexible hosting:** Launch with `knave_app::run` (follows Linux `org.freedesktop.portal.Settings` color-scheme preference), `knave_app::run_unthemed`, `knave_app::run_with_theme_provider`, or `knave_app::run_with_options` (`WindowOptions` for sizing, decorations, Wayland/X11 `app_id`, icons, and themes).
 
 ## Widget gallery & examples
@@ -141,4 +141,4 @@ Contributor architecture notes live in the repository:
 ## Licensing
 
 - Library source code (`knave-ui`, `knave-renderer`, `knave-app`) and bundled Tabler icon SVGs (`crates/knave-ui/assets/tabler/`) are licensed under the **MIT License** ([LICENSE](https://github.com/knave-de/knave-ui/blob/master/LICENSE), [Tabler icon license](https://github.com/knave-de/knave-ui/blob/master/crates/knave-ui/assets/tabler/LICENSE)).
-- Bundled fonts (`Poppins`, `Noto Serif`, `JetBrains Mono`) are licensed under the **SIL Open Font License 1.1** (`OFL-1.1`; see the accompanying `OFL-*.txt` files in [assets/fonts](https://github.com/knave-de/knave-ui/tree/master/crates/knave-ui/assets/fonts)). Accordingly, `knave-ui` declares `MIT AND OFL-1.1`.
+- Bundled fonts (`Inter` (default sans-serif), `Poppins`, `Noto Serif`, `JetBrains Mono`) are licensed under the **SIL Open Font License 1.1** (`OFL-1.1`; see the accompanying `OFL-*.txt` files in [assets/fonts](https://github.com/knave-de/knave-ui/tree/master/crates/knave-ui/assets/fonts)). Accordingly, `knave-ui` declares `MIT AND OFL-1.1`.
