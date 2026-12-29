@@ -35,6 +35,12 @@ pub enum ComponentKind {
     SplitView,
     /// RGBA slider + swatch picker (`color-picker` CSS selector).
     ColorPicker,
+    /// Grouped vertical sidebar navigation container (`sidebar` CSS selector).
+    Sidebar,
+    /// Section heading inside a sidebar (`sidebar-heading` CSS selector).
+    SidebarHeading,
+    /// Individual navigation row inside a sidebar (`sidebar-item` CSS selector).
+    SidebarItem,
 }
 
 /// Appearance intent for button styling in the theme layer.

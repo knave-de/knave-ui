@@ -71,3 +71,7 @@
 }
 
 *:focus { outline-color: var(--text); outline-width: 3px; outline-offset: 2px; }
+sidebar-item:focus,
+sidebar-item:selected:focus,
+sidebar-item:focus-visible,
+sidebar-item:selected:focus-visible { outline-width: 0; outline-color: transparent; }

@@ -23,7 +23,7 @@
 	--surface: #DFE9ED;
 	--text: #152B34;
 	--text-secondary: #435E69;
-	--text-disabled: #6a818a;
+	--text-disabled: #536B76;
 	--border: #c9d4d9;
 	--border-strong: #95AAB4;
 	--surface-hover: #cdd6da;
@@ -78,6 +78,60 @@
 	--success-surface: #e5ede8;
 	--success-hover: #205d3a;
 	--success-pressed: #1e5736;
+	--text-selected: var(--text);
+	--selection-background: var(--accent);
+	--selection-foreground: var(--on-accent);
+	--selection-inactive: var(--surface-selected);
+	--selection-inactive-text: var(--text);
+	--text-placeholder: var(--text-secondary);
+	--text-link: #00637E;
+	--text-link-visited: var(--tertiary);
+	--focus-ring: var(--accent);
+	--caret: var(--accent);
+	--surface-disabled: var(--surface-sunken);
+	--surface-alternate: var(--surface);
+	--surface-backdrop: var(--canvas);
+	--text-backdrop: var(--text-secondary);
+	--border-disabled: var(--border);
+	--separator: var(--border);
+	--surface-headerbar: var(--surface-raised);
+	--text-headerbar: var(--text);
+	--surface-headerbar-inactive: var(--canvas);
+	--text-headerbar-inactive: var(--text-secondary);
+	--surface-toolbar: var(--surface-raised);
+	--surface-view: var(--surface-raised);
+	--surface-card: var(--surface-raised);
+	--surface-dialog: var(--surface-raised);
+	--surface-popover: var(--surface-menu);
+	--surface-input: var(--surface-sunken);
+	--text-input: var(--text);
+	--text-menu: var(--text);
+	--text-sidebar: var(--text);
+	--scrollbar-thumb: var(--border-strong);
+	--scrollbar-thumb-hover: var(--text-secondary);
+	--scrollbar-track: var(--canvas);
+	--progress-track: var(--surface);
+	--progress-fill: var(--accent);
+	--info: var(--primary);
+	--on-info: var(--on-primary);
+	--info-surface: var(--primary-surface);
+	--destructive: var(--danger);
+	--on-destructive: var(--on-danger);
+	--text-danger: var(--danger);
+	--text-warning: var(--warning);
+	--text-success: var(--success);
+	--text-info: var(--info);
+	--control-radius: 3px;
+	--control-padding: 0 12px;
+	--card-radius: 3px;
+	--card-padding: 12px;
+	--card-gap: 8px;
+	--font-family: sans-serif;
+	--font-size: 14px;
+	--line-height: 18px;
+	font-family: var(--font-family);
+	font-size: var(--font-size);
+	line-height: var(--line-height);
 }
 
 
@@ -105,11 +159,11 @@ scene-snapshot {
 
 card,
 empty-state {
-	background-color: var(--surface-raised);
+	background-color: var(--surface-card);
 	border: 1px solid var(--border);
-	border-radius: 3px;
-	padding: 12px;
-	gap: 8px;
+	border-radius: var(--card-radius);
+	padding: var(--card-padding);
+	gap: var(--card-gap);
 }
 
 text,
@@ -137,11 +191,11 @@ status {
 
 separator {
 	color: var(--text);
-	background-color: var(--border);
+	background-color: var(--separator);
 }
 
 link {
-	color: var(--text-accent);
+	color: var(--text-link);
 	background-color: transparent;
 	padding: 0;
 	width: fit-content;
@@ -173,7 +227,7 @@ pagination {
 	color: var(--text);
 	background-color: var(--surface);
 	border: 1px solid var(--edge-control);
-	border-radius: 3px;
+	border-radius: var(--control-radius);
 	text-align: center;
 }
 
@@ -214,7 +268,7 @@ text-input:focus,
 dropdown:focus,
 checkbox:focus,
 toggle:focus {
-	outline-color: var(--accent);
+	outline-color: var(--focus-ring);
 	outline-width: 2px;
 }
 
@@ -274,11 +328,6 @@ button.destructive:pressed {
 	background-color: var(--danger-pressed);
 }
 
-/* Busy buttons are disabled; full-strength text keeps the faded label legible. */
-button:busy {
-	color: var(--text);
-}
-
 :disabled {
 	color: var(--text-disabled);
 }
@@ -291,20 +340,22 @@ text-input:disabled,
 combo-box:disabled,
 selectable:disabled,
 disclosure:disabled {
-	background-color: var(--surface);
-	border-color: transparent;
+	color: var(--text-disabled);
+	background-color: var(--surface-disabled);
+	border-color: var(--border-disabled);
 }
 
 /* The edge marks field boundaries; keyboard focus uses a separate outline. */
 text-input,
 combo-box {
-	background-color: var(--surface-sunken);
+	color: var(--text-input);
+	background-color: var(--surface-input);
 	border: 1px solid var(--edge-control);
 	outline-width: 0;
 }
 
 dropdown {
-	padding: 0 12px;
+	padding: var(--control-padding);
 	text-align: left;
 }
 
@@ -319,15 +370,16 @@ combo-box:invalid {
 }
 
 text-selection {
-	background-color: var(--surface-selected);
+	color: var(--selection-foreground);
+	background-color: var(--selection-background);
 }
 
 text-caret {
-	background-color: var(--accent);
+	background-color: var(--caret);
 }
 
 text-placeholder {
-	color: var(--text-disabled);
+	color: var(--text-placeholder);
 }
 
 checkbox,
@@ -382,14 +434,14 @@ splitter {
 
 slider-track,
 progress-track {
-	background-color: var(--control-muted);
-	border-radius: 3px;
+	background-color: var(--progress-track);
+	border-radius: var(--control-radius);
 }
 
 slider-fill,
 progress-fill {
-	background-color: var(--accent);
-	border-radius: 3px;
+	background-color: var(--progress-fill);
+	border-radius: var(--control-radius);
 }
 
 slider-thumb {
@@ -413,7 +465,7 @@ scroll {
 }
 
 /* Navigation items read as quiet controls; the selected item takes the
- * accent tint and drops its elevation. Sidebar items stay flat. */
+ * accent tint and drops its elevation. */
 tab,
 radio,
 segment,
@@ -422,13 +474,7 @@ chip {
 	background-color: var(--nav-surface);
 }
 
-sidebar-item {
-	color: var(--text-secondary);
-	background-color: transparent;
-}
-
 tab:hover,
-sidebar-item:hover,
 radio:hover,
 segment:hover,
 chip:hover {
@@ -437,11 +483,10 @@ chip:hover {
 }
 
 tab:selected,
-sidebar-item:selected,
 radio:selected,
 segment:selected,
 chip:selected {
-	color: var(--text-accent);
+	color: var(--text-selected);
 	background-color: var(--surface-selected);
 }
 
@@ -453,12 +498,89 @@ tab:selected {
 	border-bottom-color: var(--accent);
 }
 
+/* Shared navigation rows keep keyboard focus independent of selection. */
+sidebar {
+	background-color: var(--nav-surface);
+	padding: 10px;
+	gap: 4px;
+	border-right: 2px solid var(--border);
+	border-radius: 0;
+}
+
+sidebar context-menu {
+	background-color: transparent;
+	border: 0 solid transparent;
+	border-radius: 0;
+	padding: 0;
+}
+
+sidebar text-input {
+	border-radius: 2px;
+	text-align: center;
+}
+
+sidebar-heading {
+	color: var(--text-secondary);
+	font-size: 12px;
+	font-weight: 700;
+	margin: 8px 0 1px 0;
+	padding: 0;
+}
+
 sidebar-item {
-	border-left: 3px solid transparent;
+	color: var(--text-sidebar);
+	background-color: var(--surface);
+	border: 1px solid transparent;
+	border-radius: 2px;
+	height: 36px;
+	padding: 0 10px;
+	gap: 12px;
+	text-align: left;
+}
+
+sidebar-item:hover {
+	color: var(--text-sidebar);
+	background-color: var(--surface-hover);
+}
+
+sidebar-item:pressed {
+	color: var(--text-sidebar);
+	background-color: var(--surface-pressed);
 }
 
 sidebar-item:selected {
-	border-left-color: var(--accent);
+	color: var(--text-selected);
+	background-color: var(--surface-selected);
+	border-color: transparent;
+	border-radius: 7px;
+}
+
+sidebar-item:selected:hover {
+	color: var(--text-selected);
+	background-color: var(--surface-selected);
+}
+
+sidebar-item:focus,
+sidebar-item:selected:focus {
+	outline-width: 0;
+	outline-color: transparent;
+}
+
+sidebar-item:focus-visible,
+sidebar-item:selected:focus-visible {
+	border-color: var(--text-secondary);
+	outline-width: 0;
+	outline-color: transparent;
+}
+
+sidebar-item:disabled {
+	color: var(--text-disabled);
+	background-color: var(--surface-disabled);
+	border-color: var(--border-disabled);
+}
+
+collection-item:disabled {
+	color: var(--text-disabled);
 }
 
 collection-item:hover,
@@ -473,12 +595,12 @@ table-header {
 }
 
 scrollbar-thumb {
-	background-color: var(--border);
+	background-color: var(--scrollbar-thumb);
 	border-radius: 4px;
 }
 
 scrollbar-thumb:hover {
-	background-color: var(--border-strong);
+	background-color: var(--scrollbar-thumb-hover);
 }
 
 /* Floating surfaces sit one step above the page. */

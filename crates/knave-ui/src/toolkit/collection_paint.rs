@@ -150,10 +150,7 @@ pub(super) fn paint_collection(
                 clip: item_clip,
             });
         }
-        let mut style = part.map_or_else(|| style.clone(), |part| part.text_style());
-        if state.disabled {
-            style.color.alpha = ((u16::from(style.color.alpha) * 105 + 127) / 255) as u8;
-        }
+        let style = part.map_or_else(|| style.clone(), |part| part.text_style());
         let mut label_bounds = bounds;
         if let CollectionKind::Table { headers } = &collection.kind {
             let width = bounds.width / headers.len() as f32;

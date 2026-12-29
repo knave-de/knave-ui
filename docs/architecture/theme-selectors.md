@@ -6,7 +6,7 @@ Knave UI implements a bounded CSS subset, not a web browser. Named themes are
 loaded from `$XDG_DATA_HOME/knave/themes/<theme-name>/light.css` or `dark.css`
 (`$XDG_DATA_HOME` defaults to `~/.local/share`). Changes are applied live.
 CSS block comments (`/* ... */`) are supported. Selectors can use a type, `.class`, `#style-id`, descendant spaces, commas and
-these states: `:hover`, `:focus`, `:pressed` (also `:active`), `:selected`,
+these states: `:hover`, `:focus`, `:focus-visible`, `:pressed` (also `:active`), `:selected`,
 `:checked`, `:indeterminate`, `:expanded`, `:invalid`, `:busy`, `:enabled`,
 `:disabled`, `:dragging`, `:drop` (also `:drop-target`) and `:root`. `*` matches
 retained elements. Custom properties and `var(--name)` are inherited;
@@ -51,7 +51,8 @@ More specific selectors match the same element as well as its underlying type:
 - `password-input`, `multiline-input`, `search-input`, `numeric-input`;
 - `tabs`, `sidebar`, `radio-group`, `segmented-control`, `chip-group`, `list`,
   `icon-grid`, `tree`, `table`; group children can match `tab`, `sidebar-item`,
-  `radio`, `segment`, `chip`, `list-item`, `grid-item`;
+  `radio`, `segment`, `chip`, `list-item`, `grid-item`; sidebar section labels
+  match `sidebar-heading`;
 - `row`, `column`, `grid`, `overlay` for corresponding panel layouts;
   `navigation`, `status` and `alert` for matching semantic roles.
 
