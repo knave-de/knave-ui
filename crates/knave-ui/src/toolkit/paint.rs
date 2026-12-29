@@ -959,7 +959,9 @@ impl Scene {
                     .max(12.0)
                     .min(area.height);
                 let y = area.y + (area.height - h) * node.scroll / node.scroll_max;
-                let thumb_rect = Rect::new(b.x + b.width - 5.0, y, 3.0, h);
+                use super::layout::{THUMB_INSET, THUMB_WIDTH};
+                let thumb_rect =
+                    Rect::new(b.x + b.width - THUMB_INSET - THUMB_WIDTH, y, THUMB_WIDTH, h);
                 let thumb_state = part_hover_state(self, i, "scrollbar-thumb", state, thumb_rect);
                 let paint = part_paint(
                     self,

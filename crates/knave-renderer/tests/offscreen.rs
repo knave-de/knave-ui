@@ -868,7 +868,7 @@ fn scrolled_single_line_text_inputs_render_visible_text_caret_and_solid_selectio
             "panel { background: #101418; padding: 12px; gap: 16px; } \
              text-input { background: #1e242c; color: #f0f4f8; padding: 6px; font-size: 14px; line-height: 20px; } \
              .center { text-align: center; } \
-             text-selection { background: #2d5c8a; } \
+             text-selection { background: #2d5c8a; color: #f0f4f8; } \
              text-caret { background: #ff5555; }",
         )
         .unwrap();
@@ -1046,7 +1046,7 @@ fn centered_multiline_selection_does_not_paint_right_margin_bar() {
         .set_stylesheet(
             "panel { background: #101418; padding: 12px; gap: 16px; } \
              text-input { background: #0c171d; color: #f0f4f8; padding: 8px; font-size: 14px; line-height: 20px; text-align: center; } \
-             text-selection { background: #2d5c8a; }",
+             text-selection { background: #2d5c8a; color: #f0f4f8; }",
         )
         .unwrap();
 

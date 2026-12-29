@@ -1,5 +1,9 @@
 use super::*;
 
+pub(super) const THUMB_WIDTH: f32 = 3.;
+pub(super) const THUMB_INSET: f32 = 2.;
+const SCROLL_GUTTER: f32 = THUMB_WIDTH + THUMB_INSET + 3.;
+
 impl Scene {
     /// Measure and place all visible elements within logical viewport `size`.
     pub fn layout(&mut self, size: [f32; 2], text: &mut dyn TextMeasurer) {
@@ -60,7 +64,7 @@ impl Scene {
                 root_layout.max_height,
             );
         }
-        self.arrange(0, root_bounds, Some(viewport));
+        self.arrange(0, root_bounds, Some(viewport), text);
         let popups: Vec<_> = self.scopes.iter().map(|(id, _)| self.indices[id]).collect();
         for i in popups {
             if self.measure_dirty {
@@ -90,6 +94,7 @@ impl Scene {
                     h,
                 ),
                 Some(viewport),
+                text,
             );
         }
         self.order = self.build_paint_order();
@@ -307,14 +312,20 @@ impl Scene {
             bounded_extent(intrinsic[1] + layout.margin.vertical()),
         ]
     }
-    fn arrange(&mut self, i: usize, mut bounds: Rect, parent_clip: Option<Rect>) {
+    fn arrange(
+        &mut self,
+        i: usize,
+        mut bounds: Rect,
+        parent_clip: Option<Rect>,
+        text: &mut dyn TextMeasurer,
+    ) {
         let l = self.effective_layout(i);
         bounds.x += l.offset[0];
         bounds.y += l.offset[1];
         self.nodes[i].bounds = bounds;
         self.nodes[i].parent_clip = parent_clip;
         self.nodes[i].clip = parent_clip.and_then(|c| c.intersection(bounds));
-        let inner = l.insets().apply(bounds);
+        let mut inner = l.insets().apply(bounds);
         if matches!(self.nodes[i].element.widget, Widget::Paragraph(_)) {
             let clip = self.nodes[i].clip;
             for child in self.nodes[i].children.clone() {
@@ -341,6 +352,10 @@ impl Scene {
             self.nodes[i].scroll = self.nodes[i].scroll.clamp(0.0, self.nodes[i].scroll_max);
         }
         if active.is_empty() {
+            if matches!(self.nodes[i].element.widget, Widget::Scroll) {
+                self.nodes[i].scroll_max = 0.;
+                self.nodes[i].scroll = 0.;
+            }
             return;
         }
         if let Some(split) = self.nodes[i].element.split_layout
@@ -371,17 +386,18 @@ impl Scene {
                 } else {
                     Rect::new(inner.x, inner.y + position, inner.width, size)
                 };
-                self.arrange(*child, bounds, clip);
+                self.arrange(*child, bounds, clip, text);
                 position += size;
             }
             return;
         }
         let scroll = matches!(self.nodes[i].element.widget, Widget::Scroll);
-        let content_h = match l.flow {
+        let height = inner.height;
+        let content_height = |scene: &Self| match l.flow {
             Flow::Column => {
                 active
                     .iter()
-                    .map(|c| self.outer_at(*c, 1, inner.height))
+                    .map(|c| scene.outer_at(*c, 1, height))
                     .sum::<f32>()
                     + l.gap * (active.len() - 1) as f32
             }
@@ -390,7 +406,7 @@ impl Scene {
                     .chunks(columns)
                     .map(|row| {
                         row.iter()
-                            .map(|c| self.outer_at(*c, 1, inner.height))
+                            .map(|c| scene.outer_at(*c, 1, height))
                             .fold(0.0, f32::max)
                     })
                     .sum::<f32>()
@@ -398,9 +414,27 @@ impl Scene {
             }
             _ => active
                 .iter()
-                .map(|c| self.outer_at(*c, 1, inner.height))
+                .map(|c| scene.outer_at(*c, 1, height))
                 .fold(0.0, f32::max),
         };
+        let mut content_h = content_height(self);
+        if scroll && content_h > inner.height {
+            // The thumb sits inside the outer bounds. Count existing padding toward its gutter.
+            let reserve = (SCROLL_GUTTER - l.insets().right).max(0.);
+            inner.width = (inner.width - reserve).max(0.);
+            if reserve > 0. && self.measure_dirty {
+                let width = match l.flow {
+                    Flow::Grid { columns } => {
+                        (inner.width - l.gap * (columns - 1) as f32) / columns as f32
+                    }
+                    _ => inner.width,
+                };
+                for &child in &active {
+                    self.measure_node(child, width.max(1.), text);
+                }
+                content_h = content_height(self);
+            }
+        }
         self.nodes[i].scroll_max = if scroll {
             (content_h - inner.height).max(0.0)
         } else {
@@ -562,7 +596,7 @@ impl Scene {
                     r
                 }
             };
-            self.arrange(c, r, clip);
+            self.arrange(c, r, clip, text);
         }
     }
     fn outer_at(&self, index: usize, axis: usize, available: f32) -> f32 {
