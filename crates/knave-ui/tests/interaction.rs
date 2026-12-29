@@ -3994,3 +3994,60 @@ fn multiline_selection_does_not_stretch_centered_breaks_or_soft_wraps_to_right_e
         rects[0]
     );
 }
+
+#[test]
+fn scroll_gutter_only_reserves_missing_space_on_overflow() {
+    for padding in [0., 4., 12.] {
+        let mut scene = Scene::new(
+            Element::new(1, Widget::Scroll)
+                .layout(Layout::new().padding(padding))
+                .children(vec![
+                    leaf(2, Widget::Button("First".into())),
+                    leaf(3, Widget::Button("Last".into())),
+                ]),
+        )
+        .unwrap();
+        for (height, inset) in [(120., padding), (60., padding.max(8.)), (120., padding)] {
+            scene.layout([180., height], &mut Metrics);
+            let row = scene.bounds(ElementId(2)).unwrap();
+            assert_eq!(row.x + row.width, 180. - inset);
+            assert_eq!(
+                scene.hit_test([177., 20.]) == Some(ElementId(2)),
+                inset == 0.
+            );
+        }
+    }
+}
+
+#[test]
+fn scroll_gutter_reflows_wrapped_text_and_keeps_last_row_reachable() {
+    struct Wrap;
+    impl TextMeasurer for Wrap {
+        fn measure(&mut self, text: &str, style: &TextStyle, width: f32) -> TextLayout {
+            let mut layout = Metrics.measure(text, style, width);
+            layout.size[1] = if width < 176. { 36. } else { 18. };
+            layout
+        }
+        fn measure_spans(
+            &mut self,
+            spans: &[TextSpan],
+            style: &TextStyle,
+            width: f32,
+        ) -> TextLayout {
+            Metrics.measure_spans(spans, style, width)
+        }
+    }
+    let mut scene = Scene::new(Element::new(1, Widget::Scroll).children(vec![
+        Element::new(2, Widget::Text("wrap".into())).layout(Layout::new().height(Length::Auto)),
+        leaf(3, Widget::Button("Last".into())),
+    ]))
+    .unwrap();
+    scene.layout([180., 50.], &mut Wrap);
+    assert_eq!(scene.bounds(ElementId(2)).unwrap().height, 36.);
+    scene.event(Input::Scroll {
+        position: [20., 20.],
+        delta: [0., 100.],
+    });
+    scene.layout([180., 50.], &mut Wrap);
+    assert_eq!(scene.bounds(ElementId(3)).unwrap().y, 10.);
+}
