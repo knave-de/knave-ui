@@ -242,7 +242,7 @@ fn collection_paint_uses_computed_color_selection_and_padding() {
     )));
     assert!(list.commands.iter().any(|command| matches!(command,
         DisplayCommand::Text { text, style, .. }
-            if text == "Disabled" && style.color == knave_ui::Color::rgba(255, 0, 0, 105)
+            if text == "Disabled" && style.color == s.theme_color("--text-disabled").unwrap()
     )));
 }
 #[test]
@@ -2176,7 +2176,10 @@ fn password_is_masked_in_paint_clipboard_semantics_and_ime() {
         .commands
         .iter()
         .filter_map(|cmd| match cmd {
-            knave_ui::DisplayCommand::Text { text, .. } => Some(text.as_str()),
+            knave_ui::DisplayCommand::Text { text, .. } => Some(text.clone()),
+            knave_ui::DisplayCommand::RichText { spans, .. } => {
+                Some(spans.iter().map(|span| span.text.as_str()).collect())
+            }
             _ => None,
         })
         .collect();
@@ -3803,6 +3806,22 @@ fn overflowing_centered_and_end_aligned_single_line_inputs_use_start_alignment()
                 {
                     Some((*bounds, clip.unwrap(), style.clone()))
                 }
+                DisplayCommand::RichText {
+                    spans,
+                    bounds,
+                    clip,
+                    style,
+                    ..
+                } if spans
+                    .iter()
+                    .map(|span| span.text.as_str())
+                    .collect::<String>()
+                    == long_text
+                    && bounds.y >= field.y
+                    && bounds.y < field.y + field.height =>
+                {
+                    Some((*bounds, clip.unwrap(), style.clone()))
+                }
                 _ => None,
             })
             .expect("expected overflowing text command");
@@ -3993,6 +4012,235 @@ fn multiline_selection_does_not_stretch_centered_breaks_or_soft_wraps_to_right_e
         "soft wrap must hug first row glyphs: {:?}",
         rects[0]
     );
+}
+
+#[test]
+fn text_selection_color_recolors_selected_glyphs_preserving_layout_clip_and_caret() {
+    let css = "text-input { padding: 8px; color: #d0d0d0; } \
+               text-selection { background-color: #112233; color: #ffffff; }";
+    let layout = Layout {
+        width: Length::Px(240.0),
+        height: Length::Px(40.0),
+        ..Layout::default()
+    };
+    let mut selected_edit = TextEdit::new("hello world").unwrap();
+    selected_edit.place(3, false);
+    selected_edit.place(8, true);
+    let mut selected =
+        Scene::new(Element::new(1, Widget::TextInput(selected_edit)).layout(layout)).unwrap();
+    selected.set_stylesheet(css).unwrap();
+    selected.layout([240.0, 80.0], &mut Metrics);
+    selected.set_focus(Some(ElementId(1))).unwrap();
+    selected.event(Input::FocusGained);
+    let list = selected.display_list([240.0, 80.0], &mut Metrics).clone();
+
+    let mut plain = Scene::new(
+        Element::new(1, Widget::TextInput(TextEdit::new("hello world").unwrap())).layout(layout),
+    )
+    .unwrap();
+    plain.set_stylesheet(css).unwrap();
+    plain.layout([240.0, 80.0], &mut Metrics);
+    let (base_bounds, base_clip, base_style) = plain
+        .display_list([240.0, 80.0], &mut Metrics)
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::Text {
+                text,
+                bounds,
+                clip,
+                style,
+                ..
+            } if text == "hello world" => Some((*bounds, clip.unwrap(), style.clone())),
+            _ => None,
+        })
+        .expect("expected plain input text command");
+
+    let rich_index = list
+        .commands
+        .iter()
+        .position(|cmd| {
+            matches!(cmd, DisplayCommand::RichText { spans, .. }
+                if spans.iter().map(|span| span.text.as_str()).collect::<String>() == "hello world")
+        })
+        .expect("expected rich text for selected input");
+    let DisplayCommand::RichText {
+        bounds,
+        spans,
+        style,
+        clip,
+        ..
+    } = &list.commands[rich_index]
+    else {
+        unreachable!()
+    };
+    assert_eq!(*bounds, base_bounds);
+    assert_eq!(clip.unwrap(), base_clip);
+    assert_eq!(style, &base_style);
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans[0].text, "hel");
+    assert_eq!(spans[0].color, None);
+    assert_eq!(spans[1].text, "lo wo");
+    assert_eq!(
+        spans[1].color,
+        Some(knave_ui::Color::rgba(0xff, 0xff, 0xff, 255))
+    );
+    assert_eq!(spans[2].text, "rld");
+    assert_eq!(spans[2].color, None);
+    for span in spans {
+        assert_eq!(span.weight, base_style.weight);
+        assert_eq!(
+            span.font_family.as_deref(),
+            Some(base_style.font_family.as_str())
+        );
+        assert_eq!(span.font_style, Some(base_style.font_style));
+        assert_eq!(span.font_size, Some(base_style.font_size));
+        assert_eq!(span.line_height, Some(base_style.line_height));
+    }
+
+    let selection_index = list
+        .commands
+        .iter()
+        .position(|cmd| {
+            matches!(cmd, DisplayCommand::Shape { paint, .. }
+                if paint.fill == Some(knave_ui::Color::rgba(0x11, 0x22, 0x33, 255)))
+        })
+        .expect("expected selection background shape");
+    assert!(selection_index < rich_index);
+    let DisplayCommand::Shape { clip, .. } = &list.commands[selection_index] else {
+        unreachable!()
+    };
+    assert_eq!(clip.unwrap(), base_clip);
+
+    let caret_index = list
+        .commands
+        .iter()
+        .enumerate()
+        .skip(rich_index + 1)
+        .find_map(|(index, cmd)| match cmd {
+            DisplayCommand::Shape { bounds, .. } if bounds.width == 1.5 => Some(index),
+            _ => None,
+        })
+        .expect("expected caret shape after selected text");
+    let DisplayCommand::Shape {
+        bounds: caret_bounds,
+        clip: caret_clip,
+        ..
+    } = &list.commands[caret_index]
+    else {
+        unreachable!()
+    };
+    assert_eq!(caret_clip.unwrap(), base_clip);
+    assert_eq!(caret_bounds.x, base_bounds.x + 8.0 * 8.0);
+}
+
+#[test]
+fn text_selection_custom_background_keeps_its_fill_and_css_foreground() {
+    let mut edit = TextEdit::new("abcdef").unwrap();
+    edit.place(1, false);
+    edit.place(4, true);
+    let mut s = Scene::new(Element::new(1, Widget::TextInput(edit)).layout(Layout {
+        width: Length::Px(240.0),
+        height: Length::Px(40.0),
+        ..Layout::default()
+    }))
+    .unwrap();
+    s.set_stylesheet(
+        "text-input { padding: 8px; color: #d0d0d0; } \
+         text-selection { background-color: #224466; }",
+    )
+    .unwrap();
+    s.layout([240.0, 80.0], &mut Metrics);
+    let background = knave_ui::Color::rgba(0x22, 0x44, 0x66, 255);
+    let foreground = s
+        .theme_color("--selection-foreground")
+        .expect("expected selection foreground token");
+    let list = s.display_list([240.0, 80.0], &mut Metrics).clone();
+    assert!(list.commands.iter().any(|cmd| matches!(
+        cmd,
+        DisplayCommand::Shape { paint, .. } if paint.fill == Some(background)
+    )));
+    let spans = list
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::RichText { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .expect("expected selected text spans");
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans[0].text, "a");
+    assert_eq!(spans[0].color, None);
+    assert_eq!(spans[1].text, "bcd");
+    assert_eq!(spans[1].color, Some(foreground));
+    assert_eq!(spans[2].text, "ef");
+    assert_eq!(spans[2].color, None);
+}
+
+#[test]
+fn text_selection_foreground_does_not_replace_the_default_background() {
+    let mut edit = TextEdit::new("abcdef").unwrap();
+    edit.place(1, false);
+    edit.place(4, true);
+    let mut s = Scene::new(Element::new(1, Widget::TextInput(edit))).unwrap();
+    s.set_stylesheet("text-selection { color: #abcdef; }")
+        .unwrap();
+    s.layout([240.0, 80.0], &mut Metrics);
+    let foreground = knave_ui::Color::rgba(0xab, 0xcd, 0xef, 255);
+    let background = s
+        .theme_color("--selection-background")
+        .expect("expected selection background token");
+    let list = s.display_list([240.0, 80.0], &mut Metrics);
+    assert!(list.commands.iter().any(|cmd| matches!(
+        cmd,
+        DisplayCommand::Shape { paint, .. } if paint.fill == Some(background)
+    )));
+    let spans = list
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::RichText { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .expect("expected selected text spans");
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans[1].text, "bcd");
+    assert_eq!(spans[1].color, Some(foreground));
+}
+
+#[test]
+fn text_selection_color_maps_partial_password_selection_to_masked_glyphs() {
+    let mut edit = TextEdit::new("abcdef")
+        .unwrap()
+        .with_mode(InputMode::Password)
+        .unwrap();
+    edit.place(1, false);
+    edit.place(4, true);
+    let mut s = scene(vec![Element::new(1, Widget::TextInput(edit))]);
+    s.set_stylesheet("text-selection { background-color: #112233; color: #abcdef; }")
+        .unwrap();
+    let list = s.display_list([400.0, 400.0], &mut Metrics).clone();
+    let spans = list
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            DisplayCommand::RichText { spans, .. } => Some(spans),
+            _ => None,
+        })
+        .expect("expected rich text for selected password");
+    assert_eq!(
+        spans
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect::<Vec<_>>(),
+        vec!["•", "•••", "••"]
+    );
+    assert_eq!(spans[0].color, None);
+    assert_eq!(
+        spans[1].color,
+        Some(knave_ui::Color::rgba(0xab, 0xcd, 0xef, 255))
+    );
+    assert_eq!(spans[2].color, None);
 }
 
 #[test]

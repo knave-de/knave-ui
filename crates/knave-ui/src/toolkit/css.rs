@@ -700,6 +700,7 @@ fn parse_selector(source: &str) -> Result<Selector, StylesheetError> {
                             | "enabled"
                             | "disabled"
                             | "focus"
+                            | "focus-visible"
                             | "dragging"
                             | "drop"
                             | "drop-target"
@@ -877,6 +878,7 @@ fn known_selector(name: &str) -> bool {
             | "numeric-input"
             | "tabs"
             | "sidebar"
+            | "sidebar-heading"
             | "radio-group"
             | "segmented-control"
             | "chip-group"
@@ -983,6 +985,9 @@ fn widget_matches(scene: &Scene, index: usize, selector: &str) -> bool {
         "accordion" => Some(ComponentKind::Accordion),
         "split-view" => Some(ComponentKind::SplitView),
         "color-picker" => Some(ComponentKind::ColorPicker),
+        "sidebar" => Some(ComponentKind::Sidebar),
+        "sidebar-heading" => Some(ComponentKind::SidebarHeading),
+        "sidebar-item" => Some(ComponentKind::SidebarItem),
         _ => None,
     };
     if component.is_some() && element.component == component {
@@ -994,7 +999,8 @@ fn widget_matches(scene: &Scene, index: usize, selector: &str) -> bool {
         || (selector == "alert" && element.semantics.role == Some(Role::Alert))
         || (selector == "navigation"
             && (element.semantics.role == Some(Role::Navigation)
-                || element.selection_group == Some(SelectionGroup::Sidebar)))
+                || element.selection_group == Some(SelectionGroup::Sidebar)
+                || element.component == Some(ComponentKind::Sidebar)))
     {
         return true;
     }
@@ -1275,10 +1281,17 @@ pub(super) fn element_state_bits(element: &Element) -> u8 {
                 InteractionState::default(),
                 name,
                 false,
+                false,
             )) << bit)
         })
 }
-fn state_matches(element: &Element, state: InteractionState, name: &str, is_root: bool) -> bool {
+fn state_matches(
+    element: &Element,
+    state: InteractionState,
+    name: &str,
+    is_root: bool,
+    focus_visible: bool,
+) -> bool {
     match name {
         "root" => is_root,
         "hover" => state.hovered,
@@ -1320,6 +1333,7 @@ fn state_matches(element: &Element, state: InteractionState, name: &str, is_root
         "enabled" => !state.disabled,
         "disabled" => state.disabled,
         "focus" => state.focused,
+        "focus-visible" => state.focused && focus_visible,
         "dragging" => state.dragging,
         "drop" | "drop-target" => state.drop_hovered,
         _ => false,
@@ -1353,7 +1367,7 @@ fn matches_simple(
         && simple
             .states
             .iter()
-            .all(|name| state_matches(element, state, name, index == 0))
+            .all(|name| state_matches(element, state, name, index == 0, scene.focus_visible))
 }
 fn selector_matches(
     scene: &Scene,
@@ -1396,10 +1410,15 @@ fn virtual_selector_matches(
     if last.widget.as_deref() != Some(kind)
         || !last.classes.is_empty()
         || last.id.is_some()
-        || !last
-            .states
-            .iter()
-            .all(|name| state_matches(&scene.nodes[owner].element, state, name, false))
+        || !last.states.iter().all(|name| {
+            state_matches(
+                &scene.nodes[owner].element,
+                state,
+                name,
+                false,
+                scene.focus_visible,
+            )
+        })
     {
         return false;
     }
@@ -2143,6 +2162,33 @@ mod tests {
                 scene.theme_value("--shadow-active-window").as_deref(),
                 Some(shadow)
             );
+        }
+    }
+
+    #[test]
+    fn navigation_and_editor_roles_keep_legible_foregrounds() {
+        let mut scene = Scene::new(Element::new(1, Widget::Panel)).unwrap();
+        for scheme in [Theme::Light, Theme::Dark] {
+            for contrast in [Contrast::Standard, Contrast::High] {
+                for chroma in [Chroma::FullColor, Chroma::Monochrome] {
+                    let policy = ThemePolicy::new(scheme, contrast, chroma);
+                    scene.set_theme_policy_stylesheets(policy, "", "").unwrap();
+                    for (text, surface) in [
+                        ("--text-selected", "--surface-selected"),
+                        ("--selection-foreground", "--selection-background"),
+                        ("--selection-inactive-text", "--selection-inactive"),
+                        ("--text-disabled", "--surface-disabled"),
+                        ("--text-placeholder", "--surface-input"),
+                        ("--text-link", "--surface-raised"),
+                    ] {
+                        let ratio = contrast_ratio(
+                            scene.theme_color(text).unwrap(),
+                            scene.theme_color(surface).unwrap(),
+                        );
+                        assert!(ratio >= 4.5, "{policy:?} {text}/{surface}: {ratio:.2}");
+                    }
+                }
+            }
         }
     }
 

@@ -11,6 +11,75 @@ pub struct Breadcrumb {
     pub target: String,
 }
 impl Element {
+    /// Compose a [`ComponentKind::Sidebar`] navigation container with default
+    /// padding and 4 px row spacing.
+    pub fn sidebar(id: u64, items: Vec<Element>) -> Self {
+        let mut result = Self::new(id, Widget::Panel)
+            .component(ComponentKind::Sidebar)
+            .layout(Layout {
+                flow: Flow::Column,
+                padding: 10.0,
+                gap: 4.0,
+                ..Layout::default()
+            })
+            .children(items);
+        result.semantics.role = Some(Role::Navigation);
+        result
+    }
+    /// Compose a [`ComponentKind::SidebarHeading`] group label inside a sidebar.
+    pub fn sidebar_heading(id: u64, label: impl Into<String>) -> Self {
+        Self::new(id, Widget::Text(label.into())).component(ComponentKind::SidebarHeading)
+    }
+    /// Compose a 36 px [`ComponentKind::SidebarItem`] text navigation row.
+    pub fn sidebar_item(id: u64, label: impl Into<String>, selected: bool) -> Self {
+        let mut result = Self::new(
+            id,
+            Widget::Selectable {
+                label: label.into(),
+                selected,
+            },
+        )
+        .component(ComponentKind::SidebarItem)
+        .layout(Layout {
+            width: Length::Fill,
+            height: Length::Px(36.0),
+            flow: Flow::Row,
+            align: Align::Center,
+            gap: 12.0,
+            ..Layout::default()
+        });
+        result.semantics.current = selected;
+        result
+    }
+    /// Compose a 36 px [`ComponentKind::SidebarItem`] navigation row with caller-supplied
+    /// content (such as an optional leading icon and label).
+    pub fn sidebar_item_content(
+        id: u64,
+        label: impl Into<String>,
+        selected: bool,
+        content: Vec<Element>,
+    ) -> Self {
+        let mut result = Self::new(
+            id,
+            Widget::Selectable {
+                label: String::new(),
+                selected,
+            },
+        )
+        .component(ComponentKind::SidebarItem)
+        .layout(Layout {
+            width: Length::Fill,
+            height: Length::Px(36.0),
+            flow: Flow::Row,
+            align: Align::Center,
+            gap: 12.0,
+            ..Layout::default()
+        })
+        .children(content);
+        result.semantics.name = Some(label.into());
+        result.semantics.current = selected;
+        result
+    }
     /// Compose a [`ComponentKind::Breadcrumbs`] navigation bar from `path`.
     pub fn breadcrumbs(id: u64, path: Vec<Breadcrumb>) -> Self {
         let last = path.len().saturating_sub(1);
@@ -51,6 +120,15 @@ impl Element {
         }
         Ok(Self::new(id, Widget::Pagination { page, pages }))
     }
+}
+pub(super) fn is_sidebar_item(scene: &Scene, index: usize) -> bool {
+    let element = &scene.nodes[index].element;
+    element.component == Some(ComponentKind::SidebarItem)
+        || (matches!(element.widget, Widget::Selectable { .. })
+            && scene.nodes[index]
+                .parent
+                .and_then(|p| scene.nodes[p].element.selection_group)
+                == Some(SelectionGroup::Sidebar))
 }
 impl Scene {
     pub(super) fn pagination_key(&mut self, i: usize, key: Key) -> Option<Option<Action>> {

@@ -1135,7 +1135,7 @@ fn text_placeholder_part_and_accessibility_description() {
                 .unwrap(),
         ),
     )]);
-    let disabled = s.theme_color("--text-disabled").unwrap();
+    let placeholder = s.theme_color("--text-placeholder").unwrap();
     let commands = s
         .display_list([500.0, 600.0], &mut Metrics)
         .commands
@@ -1143,7 +1143,7 @@ fn text_placeholder_part_and_accessibility_description() {
     assert!(commands.iter().any(|cmd| matches!(
         cmd,
         DisplayCommand::Text { text, style, .. }
-            if text == "Search notes…" && style.color == disabled
+            if text == "Search notes…" && style.color == placeholder
     )));
     let nodes = s.accessibility();
     assert_eq!(nodes[1].description.as_deref(), Some("Search notes…"));
@@ -1198,4 +1198,287 @@ fn css_min_max_dimensions_constrain_layout_and_reflow_live() {
 
     assert!(s.set_stylesheet("#box { min-width: 1000001px; }").is_err());
     assert_eq!(s.bounds(ElementId(1)).unwrap().width, 30.0);
+}
+
+#[test]
+fn unified_sidebar_matches_studio_defaults_and_keyboard_focus() {
+    use knave_ui::toolkit::{Chroma, Contrast, ThemePolicy};
+
+    let make_scene = |policy: ThemePolicy| {
+        let root = Element::new(100, Widget::Panel)
+            .layout(Layout::new().flow(Flow::Row))
+            .children(vec![
+                Element::sidebar(
+                    1,
+                    vec![
+                        Element::sidebar_heading(2, "Places"),
+                        Element::sidebar_item(3, "Home", true),
+                        Element::sidebar_item(4, "Downloads", false),
+                        Element::new(
+                            5,
+                            Widget::ContextMenu {
+                                label: String::new(),
+                                items: vec![MenuItem::option(1, "Unpin")],
+                            },
+                        )
+                        .children(vec![Element::sidebar_item_content(
+                            6,
+                            "Pinned",
+                            false,
+                            vec![Element::new(7, Widget::Text("Pinned".into()))],
+                        )]),
+                        Element::sidebar_item(8, "Disabled", false).enabled(false),
+                    ],
+                )
+                .layout(Layout::new().width(Length::Px(210.0)).height(Length::Fill)),
+                Element::selection_group(
+                    20,
+                    SelectionGroup::Sidebar,
+                    vec![
+                        Element::new(
+                            21,
+                            Widget::Selectable {
+                                label: "Alpha".into(),
+                                selected: true,
+                            },
+                        ),
+                        Element::new(
+                            22,
+                            Widget::Selectable {
+                                label: "Beta".into(),
+                                selected: false,
+                            },
+                        ),
+                    ],
+                )
+                .layout(Layout::new().width(Length::Px(210.0))),
+            ]);
+        let mut s = Scene::new(root).unwrap();
+        s.set_theme_policy_stylesheets(policy, "", "").unwrap();
+        s.layout([600.0, 400.0], &mut Metrics);
+        s
+    };
+
+    let policies = [
+        ThemePolicy::new(Theme::Dark, Contrast::Standard, Chroma::FullColor),
+        ThemePolicy::new(Theme::Light, Contrast::Standard, Chroma::FullColor),
+        ThemePolicy::new(Theme::Dark, Contrast::High, Chroma::FullColor),
+        ThemePolicy::new(Theme::Light, Contrast::High, Chroma::FullColor),
+        ThemePolicy::new(Theme::Dark, Contrast::High, Chroma::Monochrome),
+        ThemePolicy::new(Theme::Light, Contrast::High, Chroma::Monochrome),
+    ];
+
+    for policy in policies {
+        let mut s = make_scene(policy);
+        let surface = s.theme_color("--surface").unwrap();
+        let surface_selected = s.theme_color("--surface-selected").unwrap();
+        let surface_hover = s.theme_color("--surface-hover").unwrap();
+        let surface_pressed = s.theme_color("--surface-pressed").unwrap();
+        let surface_disabled = s.theme_color("--surface-sunken").unwrap();
+        let border_disabled = s.theme_color("--border").unwrap();
+        let nav_surface = s.theme_color("--nav-surface").unwrap();
+        let text = s.theme_color("--text").unwrap();
+        let text_secondary = s.theme_color("--text-secondary").unwrap();
+        let text_disabled = s.theme_color("--text-disabled").unwrap();
+        let accent = s.theme_color("--accent").unwrap();
+
+        // Sidebar container & heading.
+        let sidebar_style = s.computed_style(ElementId(1)).unwrap();
+        assert_eq!(
+            sidebar_style.style.background.and_then(|p| p.fill),
+            Some(nav_surface),
+            "{policy:?}"
+        );
+        assert_eq!(sidebar_style.borders.right.width, 2.0, "{policy:?}");
+        assert_eq!(sidebar_style.gap, 4.0, "{policy:?}");
+        let heading_style = s.computed_style(ElementId(2)).unwrap();
+        assert_eq!(heading_style.style.text.color, text_secondary, "{policy:?}");
+        assert_eq!(heading_style.style.text.font_size, 12.0, "{policy:?}");
+        assert_eq!(heading_style.style.text.weight, 700, "{policy:?}");
+
+        // Rest, hover, pressed, selected, disabled, and context-menu-wrapped items.
+        let rest_b = s.bounds(ElementId(4)).unwrap();
+        assert_eq!(rest_b.height, 36.0, "{policy:?}");
+        let active_b = s.bounds(ElementId(3)).unwrap();
+        assert_eq!(active_b.height, 36.0, "{policy:?}");
+        let pinned_b = s.bounds(ElementId(6)).unwrap();
+        assert_eq!(pinned_b.height, 36.0, "{policy:?}");
+
+        // 4 px gap between adjacent rows (3 and 4).
+        assert_eq!(rest_b.y - (active_b.y + active_b.height), 4.0, "{policy:?}");
+
+        // Context-menu wrapper inside sidebar is transparent and borderless.
+        let ctx_style = s.computed_style(ElementId(5)).unwrap();
+        assert_eq!(
+            ctx_style.style.background.and_then(|p| p.fill),
+            Some(Color::rgba(0, 0, 0, 0)),
+            "{policy:?}"
+        );
+        assert_eq!(ctx_style.borders.left.width, 0.0, "{policy:?}");
+
+        for item_id in [4u64, 6, 22] {
+            let st = s.computed_style(ElementId(item_id)).unwrap();
+            assert_eq!(
+                st.style.background.and_then(|p| p.fill),
+                Some(surface),
+                "{policy:?} item {item_id}"
+            );
+            assert_eq!(st.style.text.color, text, "{policy:?} item {item_id}");
+            assert_eq!(st.style.radius, 2.0, "{policy:?} item {item_id}");
+            assert_eq!(
+                st.borders.top.color,
+                Color::rgba(0, 0, 0, 0),
+                "{policy:?} item {item_id}"
+            );
+            assert_eq!(st.borders.left.width, 1.0, "{policy:?} item {item_id}");
+        }
+
+        for active_id in [3u64, 21] {
+            let st = s.computed_style(ElementId(active_id)).unwrap();
+            assert_eq!(
+                st.style.background.and_then(|p| p.fill),
+                Some(surface_selected),
+                "{policy:?} active {active_id}"
+            );
+            assert_eq!(st.style.text.color, text, "{policy:?} active {active_id}");
+            assert_eq!(st.style.radius, 7.0, "{policy:?} active {active_id}");
+            assert_eq!(st.borders.left.width, 1.0, "{policy:?} active {active_id}");
+            assert_eq!(
+                st.borders.top.color,
+                Color::rgba(0, 0, 0, 0),
+                "{policy:?} active {active_id}"
+            );
+        }
+
+        // Hover & pressed states.
+        let hover_st = s
+            .computed_style_for(ElementId(4), InteractionState::default().hovered(true))
+            .unwrap();
+        assert_eq!(
+            hover_st.style.background.and_then(|p| p.fill),
+            Some(surface_hover)
+        );
+        let active_hover_st = s
+            .computed_style_for(
+                ElementId(3),
+                InteractionState::default().selected(true).hovered(true),
+            )
+            .unwrap();
+        assert_eq!(
+            active_hover_st.style.background.and_then(|p| p.fill),
+            Some(surface_selected)
+        );
+        let pressed_st = s
+            .computed_style_for(ElementId(4), InteractionState::default().pressed(true))
+            .unwrap();
+        assert_eq!(
+            pressed_st.style.background.and_then(|p| p.fill),
+            Some(surface_pressed)
+        );
+
+        // Disabled state.
+        let disabled_st = s.computed_style(ElementId(8)).unwrap();
+        assert_eq!(
+            disabled_st.style.background.and_then(|p| p.fill),
+            Some(surface_disabled)
+        );
+        assert_eq!(disabled_st.borders.top.color, border_disabled);
+        assert_eq!(disabled_st.style.text.color, text_disabled);
+
+        // Pointer focus (focus_visible == false) must NOT show muted border or outline.
+        s.event(Input::PointerDown([rest_b.x + 10.0, rest_b.y + 10.0]));
+        s.event(Input::PointerUp([rest_b.x + 10.0, rest_b.y + 10.0]));
+        let ptr_focus = s.computed_style(ElementId(4)).unwrap();
+        assert_eq!(
+            ptr_focus.borders.top.color,
+            Color::rgba(0, 0, 0, 0),
+            "{policy:?}"
+        );
+        assert!(
+            ptr_focus.outline.is_none_or(|o| o.width == 0.0),
+            "{policy:?}"
+        );
+
+        // Keyboard focus (focus_visible == true) shows 1 px --text-secondary border and NO outline
+        // on BOTH inactive and active rows, while active keeps its 3 px --accent left inset bar.
+        s.set_focus(Some(ElementId(4))).unwrap();
+        s.event(Input::Key {
+            key: Key::Tab,
+            modifiers: KeyModifiers::default(),
+            pressed: true,
+            repeat: false,
+        });
+        s.set_focus(Some(ElementId(4))).unwrap();
+        let kbd_inactive = s.computed_style(ElementId(4)).unwrap();
+        assert_eq!(kbd_inactive.borders.top.color, text_secondary, "{policy:?}");
+        assert_eq!(
+            kbd_inactive.borders.left.color, text_secondary,
+            "{policy:?}"
+        );
+        assert_eq!(kbd_inactive.borders.left.width, 1.0, "{policy:?}");
+        assert!(
+            kbd_inactive.outline.is_none_or(|o| o.width == 0.0),
+            "{policy:?}"
+        );
+
+        s.set_focus(Some(ElementId(3))).unwrap();
+        let kbd_active = s.computed_style(ElementId(3)).unwrap();
+        assert_eq!(
+            kbd_active.style.background.and_then(|p| p.fill),
+            Some(surface_selected),
+            "{policy:?}"
+        );
+        assert_eq!(kbd_active.style.radius, 7.0, "{policy:?}");
+        assert_eq!(kbd_active.borders.top.color, text_secondary, "{policy:?}");
+        assert_eq!(kbd_active.borders.right.color, text_secondary, "{policy:?}");
+        assert_eq!(
+            kbd_active.borders.bottom.color, text_secondary,
+            "{policy:?}"
+        );
+        assert_eq!(kbd_active.borders.left.color, text_secondary, "{policy:?}");
+        assert_eq!(kbd_active.borders.left.width, 1.0, "{policy:?}");
+        assert!(
+            kbd_active.outline.is_none_or(|o| o.width == 0.0),
+            "{policy:?}"
+        );
+
+        // Display list includes the 3 px left-only accent bar inside the active row's border.
+        let list = s.display_list([600.0, 400.0], &mut Metrics);
+        let accent_bars: Vec<_> = list
+            .commands
+            .iter()
+            .filter_map(|cmd| match cmd {
+                DisplayCommand::Shape { bounds, paint, .. }
+                    if bounds.y == active_b.y + 1.0
+                        && bounds.height == active_b.height - 2.0
+                        && paint.edge_borders.is_some_and(|e| {
+                            e.left.width == 3.0
+                                && e.left.color == accent
+                                && e.top.width == 0.0
+                                && e.right.width == 0.0
+                                && e.bottom.width == 0.0
+                        }) =>
+                {
+                    Some(*bounds)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(accent_bars.len(), 1, "{policy:?}");
+    }
+}
+
+#[test]
+fn disabled_button_uses_resolved_colors_without_extra_fading() {
+    let mut button = Element::new(11, Widget::Button("Apply".into())).class("primary");
+    button.enabled = false;
+    let mut s = scene(vec![button]);
+    for theme in [Theme::Dark, Theme::Light] {
+        s.set_theme(theme).unwrap();
+        let text_color = s.theme_color("--text-disabled").unwrap();
+        let surface = s.theme_color("--surface-disabled").unwrap();
+        let list = s.display_list([300., 150.], &mut Metrics);
+        assert!(list.commands.iter().any(|cmd|matches!(cmd,DisplayCommand::Text{text,style,..} if text=="Apply" && style.color==text_color)));
+        assert!(list.commands.iter().any(|cmd|matches!(cmd,DisplayCommand::Shape{paint,..} if paint.fill==Some(surface) && paint.opacity==1.)));
+    }
 }

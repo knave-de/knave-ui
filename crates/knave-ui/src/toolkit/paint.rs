@@ -1,5 +1,7 @@
 use super::*;
-use crate::{Border, CornerRadii, DisplayCommand, ShapePaint, TextStyle, TextWrap, Transform2D};
+use crate::{
+    Border, CornerRadii, DisplayCommand, ShapePaint, TextSpan, TextStyle, TextWrap, Transform2D,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Scene {
@@ -170,13 +172,10 @@ impl Scene {
         let clip = node.clip;
         let state = self.interaction(e.id).unwrap();
         let computed = self.computed_style(e.id);
-        let mut style = computed
+        let style = computed
             .as_ref()
             .map_or_else(|| e.style.clone(), |s| s.style.clone());
         let layout = self.effective_layout(i);
-        if state.disabled {
-            style.text.color.alpha = 105;
-        }
         if matches!(e.widget, Widget::Popup { modal: true }) {
             let overlay = self
                 .auxiliary_style("modal-overlay")
@@ -224,9 +223,6 @@ impl Scene {
                     CornerRadii::uniform(style.radius)
                 }
             });
-            if state.disabled {
-                paint.opacity *= 0.5;
-            }
             if let Some(computed) = &computed
                 && [
                     computed.borders.top.width,
@@ -252,6 +248,55 @@ impl Scene {
                 shape(&mut self.list, b, shadow_clip, caster);
             }
             shape(&mut self.list, b, clip, paint.clone());
+            // Draw the 3 px left accent bar inside the row border so keyboard
+            // focus can keep a uniform 1 px muted border around active rows.
+            if super::is_sidebar_item(self, i)
+                && state.selected
+                && computed
+                    .as_ref()
+                    .is_none_or(|c| c.borders.left.width <= 1.0)
+            {
+                let (bt, br, bb, bl) = computed.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |c| {
+                    (
+                        c.borders.top.width,
+                        c.borders.right.width,
+                        c.borders.bottom.width,
+                        c.borders.left.width,
+                    )
+                });
+                let inner = Rect::new(
+                    b.x + bl,
+                    b.y + bt,
+                    (b.width - bl - br).max(0.0),
+                    (b.height - bt - bb).max(0.0),
+                );
+                if inner.is_finite_positive() {
+                    let accent = self.theme_color("--accent").unwrap_or(style.focus);
+                    let base_radii = paint.radii;
+                    let zero = Border {
+                        width: 0.0,
+                        color: Color::rgba(0, 0, 0, 0),
+                    };
+                    let mut indicator = ShapePaint::fill(Color::rgba(0, 0, 0, 0));
+                    indicator.opacity = if state.disabled { 0.5 } else { 1.0 };
+                    indicator.radii = CornerRadii {
+                        top_left: (base_radii.top_left - bt.max(bl)).max(0.0),
+                        top_right: (base_radii.top_right - bt.max(br)).max(0.0),
+                        bottom_right: (base_radii.bottom_right - bb.max(br)).max(0.0),
+                        bottom_left: (base_radii.bottom_left - bb.max(bl)).max(0.0),
+                    };
+                    indicator.edge_borders = Some(crate::EdgeBorders {
+                        top: zero,
+                        right: zero,
+                        bottom: zero,
+                        left: Border {
+                            width: 3.0,
+                            color: accent,
+                        },
+                    });
+                    shape(&mut self.list, inner, clip, indicator);
+                }
+            }
         }
         let outline = e
             .paint_surface
@@ -676,9 +721,16 @@ impl Scene {
                     } else {
                         ((text_area.height - height) / 2.0).max(0.0)
                     };
+                let selected_display = if password {
+                    let offset = |byte: usize| password_display_offset(edit.text(), byte);
+                    offset(selection.start)..offset(selection.end)
+                } else {
+                    selection.clone()
+                };
                 self.nodes[i].text_offset = offset;
                 self.nodes[i].text_scroll_y = offset_y;
                 let text_clip = clip.and_then(|c| c.intersection(text_area));
+                let mut selection_color = None;
                 if !selection.is_empty() {
                     let mut runs: Vec<(f32, f32, f32)> = Vec::new();
                     for pair in metrics.carets.windows(2) {
@@ -722,14 +774,11 @@ impl Scene {
                         }
                         let selection_state =
                             part_hover_state(self, i, "text-selection", state, selection_rect);
-                        let selection_paint = part_paint(
-                            self,
-                            i,
-                            "text-selection",
-                            selection_state,
-                            &style,
-                            ShapePaint::fill(style.selected),
-                        );
+                        let (selection_paint, color) =
+                            text_selection_part_paint(self, i, selection_state, &style);
+                        if selection_color.is_none() {
+                            selection_color = color;
+                        }
                         shape(&mut self.list, selection_rect, text_clip, selection_paint);
                     }
                 }
@@ -775,22 +824,31 @@ impl Scene {
                 } else {
                     text_area.width
                 };
-                text_cmd(
-                    &mut self.list,
-                    Rect::new(
-                        text_area.x - offset,
-                        base_y,
-                        text_width,
-                        if multiline {
-                            metrics.size[1].max(height)
-                        } else {
-                            height
-                        },
-                    ),
-                    text_clip,
-                    value,
-                    ts.clone(),
+                let text_bounds = Rect::new(
+                    text_area.x - offset,
+                    base_y,
+                    text_width,
+                    if multiline {
+                        metrics.size[1].max(height)
+                    } else {
+                        height
+                    },
                 );
+                let spans = selection_color
+                    .and_then(|color| input_selection_spans(&value, selected_display, color, &ts));
+                if let Some(spans) = spans {
+                    if text_clip.is_some() {
+                        self.list.commands.push(DisplayCommand::RichText {
+                            bounds: text_bounds,
+                            spans,
+                            style: ts.clone(),
+                            transform: Transform2D::IDENTITY,
+                            clip: text_clip,
+                        });
+                    }
+                } else {
+                    text_cmd(&mut self.list, text_bounds, text_clip, value, ts.clone());
+                }
                 if state.focused {
                     let caret_rect = Rect::new(
                         text_area.x + caret.x - offset,
@@ -1283,6 +1341,84 @@ fn styled_part_paint(
         paint.border = None;
     }
     paint
+}
+/// Selection background uses only its own background declarations; its color
+/// is a foreground for selected glyphs rather than a fallback fill.
+fn text_selection_part_paint(
+    scene: &Scene,
+    owner: usize,
+    state: InteractionState,
+    style: &Style,
+) -> (ShapePaint, Option<Color>) {
+    let default = ShapePaint::fill(style.selected);
+    let mut base = style.clone();
+    base.background = Some(default.clone());
+    base.radii = Some(default.radii);
+    let Some(part) = css::part_style(scene, owner, "text-selection", state, base) else {
+        return (default, None);
+    };
+    let mut paint = if part.background_explicit {
+        part.computed
+            .style
+            .background
+            .clone()
+            .unwrap_or_else(|| default.clone())
+    } else {
+        default.clone()
+    };
+    paint.opacity = default.opacity * part.computed.style.opacity;
+    paint.radii = part.computed.style.radii.unwrap_or(default.radii);
+    if part.shadow_explicit {
+        paint.shadow = part
+            .computed
+            .style
+            .background
+            .as_ref()
+            .and_then(|background| background.shadow);
+    }
+    if has_borders(&part.computed) {
+        paint.edge_borders = Some(part.computed.borders);
+        paint.border = None;
+    }
+    let color = part.color_explicit.then(|| part.text_style().color);
+    (paint, color)
+}
+fn password_display_offset(text: &str, byte: usize) -> usize {
+    text.grapheme_indices(true)
+        .take_while(|(index, _)| *index < byte)
+        .count()
+        * '•'.len_utf8()
+}
+fn input_selection_spans(
+    value: &str,
+    selection: std::ops::Range<usize>,
+    color: Color,
+    style: &TextStyle,
+) -> Option<Vec<TextSpan>> {
+    let start = selection.start.min(value.len());
+    let end = selection.end.min(value.len());
+    if start >= end || !value.is_char_boundary(start) || !value.is_char_boundary(end) {
+        return None;
+    }
+    let mut spans = Vec::with_capacity(3);
+    let mut push = |text: &str, color: Option<Color>| {
+        if text.is_empty() {
+            return;
+        }
+        spans.push(TextSpan {
+            text: text.to_owned(),
+            color,
+            weight: style.weight,
+            font_family: Some(style.font_family.clone()),
+            font_style: Some(style.font_style),
+            font_size: Some(style.font_size),
+            line_height: Some(style.line_height),
+        });
+    };
+    push(&value[..start], None);
+    push(&value[start..end], Some(color));
+    push(&value[end..], None);
+    Some(spans)
 }
 fn shape(list: &mut DisplayList, bounds: Rect, clip: Option<Rect>, paint: ShapePaint) {
     if clip.is_none() || !bounds.is_finite_positive() {
